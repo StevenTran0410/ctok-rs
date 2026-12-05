@@ -4,8 +4,8 @@
 
 <p align="center">
   <a href="https://github.com/StevenTran0410/ctok-rs/actions/workflows/ci.yml"><img src="https://github.com/StevenTran0410/ctok-rs/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://pypi.org/project/ctok-rs/"><img src="https://img.shields.io/pypi/v/ctok-rs" alt="PyPI"></a>
-  <a href="https://pypi.org/project/ctok-rs/"><img src="https://img.shields.io/pypi/pyversions/ctok-rs" alt="Python"></a>
+  <a href="https://pypi.org/project/ctok-rs/"><img src="https://img.shields.io/pypi/v/ctok-rs?label=pypi&cacheSeconds=3600" alt="PyPI"></a>
+  <a href="https://pypi.org/project/ctok-rs/"><img src="https://img.shields.io/pypi/pyversions/ctok-rs?label=python&cacheSeconds=3600" alt="Python"></a>
   <a href="https://github.com/StevenTran0410/ctok-rs/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
