@@ -1,0 +1,83 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "ctok-rs"
+dynamic = ["version"]
+description = "Exact Rust port of ctok's offline Claude token counter: the same counts, much faster, no worker pool."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "LICENSE.upstream"]
+authors = [{ name = "StevenTran0410" }]
+keywords = ["claude", "anthropic", "tokenizer", "token-count", "tokens", "ctok", "rust", "pyo3"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Text Processing :: Linguistic",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/StevenTran0410/ctok-rs"
+Repository = "https://github.com/StevenTran0410/ctok-rs"
+Issues = "https://github.com/StevenTran0410/ctok-rs/issues"
+Changelog = "https://github.com/StevenTran0410/ctok-rs/blob/main/CHANGELOG.md"
+Upstream = "https://github.com/sanderland/ctok"
+
+[dependency-groups]
+test = [
+    "pytest>=8",
+    "ctok==1.4.0; python_version >= '3.12'",
+    "regex==2026.5.9; python_version >= '3.12'",
+]
+bench = [
+    "ctok==1.4.0; python_version >= '3.12'",
+    "regex==2026.5.9; python_version >= '3.12'",
+    "psutil>=5",
+]
+lint = ["ruff>=0.8"]
+
+[tool.maturin]
+python-source = "python"
+module-name = "ctok_rs._ctok_rs"
+features = ["python"]
+include = [
+    { path = "LICENSE.upstream", format = "sdist" },
+    { path = "CHANGELOG.md", format = "sdist" },
+    { path = "CONTRIBUTING.md", format = "sdist" },
+    { path = "tools/**/*", format = "sdist" },
+    { path = "tests/python/**/*", format = "sdist" },
+    { path = "benchmarks/**/*", format = "sdist" },
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = ["target", ".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["B905"]
+
+[tool.ruff.lint.per-file-ignores]
+"tools/*" = ["E402", "I001"]
+"benchmarks/*" = ["E402", "I001"]

@@ -1,0 +1,242 @@
+//! Text preparation: reserved-string recognition, NFC and the measured character folds.
+use crate::types::*;
+use crate::unicode::Tables;
+use std::borrow::Cow;
+
+#[inline]
+fn starts_with_ci(b: &[u8], pat: &[u8]) -> bool {
+    b.len() >= pat.len() && b[..pat.len()].eq_ignore_ascii_case(pat)
+}
+
+/// One iteration of `/?antml:` at `pos`; returns the position after it.
+fn antml_step(b: &[u8], pos: usize) -> Option<usize> {
+    if b.get(pos) == Some(&b'/') && starts_with_ci(&b[pos + 1..], b"antml:") {
+        Some(pos + 1 + 6)
+    } else if starts_with_ci(&b[pos..], b"antml:") {
+        Some(pos + 6)
+    } else {
+        None
+    }
+}
+
+/// Removes the reserved namespace prefix (a repeatable ASCII case-insensitive tag name) that directly
+/// follows an opening angle bracket, with up to two slashes between them (two slashes keep one). It is only
+/// removed when a character other than an angle bracket follows it.
+fn strip_namespace(s: &str) -> Cow<'_, str> {
+    let b = s.as_bytes();
+    if !b.contains(&b'<') {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::new();
+    let mut copied = 0usize; // bytes of `s` already emitted
+    let mut cursor = 0usize; // no match may start before this
+    while let Some(off) = b[cursor..].iter().position(|&x| x == b'<') {
+        let k = cursor + off + 1; // a match starts right after the '<'
+        let mut slash = "";
+        let mut pos = k;
+        if b.get(pos) == Some(&b'/') {
+            slash = "/";
+            pos += 1;
+        }
+        let first = antml_step(b, pos);
+        let Some(first_end) = first else {
+            cursor = k;
+            continue;
+        };
+        let mut ends = vec![first_end];
+        while let Some(next) = antml_step(b, *ends.last().unwrap()) {
+            ends.push(next);
+        }
+        // greedy repetition with backtracking against the lookahead `[^<>]`
+        let end = ends
+            .iter()
+            .rev()
+            .find(|&&e| e < b.len() && b[e] != b'<' && b[e] != b'>');
+        match end {
+            Some(&e) => {
+                out.push_str(&s[copied..k]);
+                out.push_str(slash);
+                copied = e;
+                cursor = e;
+            }
+            None => cursor = k,
+        }
+    }
+    if copied == 0 && out.is_empty() {
+        return Cow::Borrowed(s);
+    }
+    out.push_str(&s[copied..]);
+    Cow::Owned(out)
+}
+
+enum Part<'a> {
+    Text(&'a str),
+    Turn(char),
+}
+
+/// Splits at `Human:` / `Assistant:` that directly follow two newlines (case-insensitive on ASCII).
+fn split_turns(s: &str) -> Vec<Part<'_>> {
+    let b = s.as_bytes();
+    let mut parts = Vec::new();
+    let mut last = 0usize;
+    let mut i = 2usize;
+    while i + 1 < b.len() {
+        if b[i - 2] == b'\n' && b[i - 1] == b'\n' {
+            let hit = if starts_with_ci(&b[i..], b"human:") {
+                Some((6, HUMAN))
+            } else if starts_with_ci(&b[i..], b"assistant:") {
+                Some((10, ASSISTANT))
+            } else {
+                None
+            };
+            if let Some((len, glyph)) = hit {
+                parts.push(Part::Text(&s[last..i]));
+                parts.push(Part::Turn(glyph));
+                i += len;
+                last = i;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    parts.push(Part::Text(&s[last..]));
+    parts
+}
+
+/// The measured text normalization of one piece of text: NFC, control and private-use stripping,
+/// NUL and the space-like characters folded to a space, the Thai SARA AM composition and, when asked,
+/// the four curly quotes folded to ASCII.
+pub fn normalize_into(tables: &Tables, text: &str, fold_quotes: bool, escape_markers: bool, out: &mut String) {
+    let nfc = tables.nfc(text);
+    let mut stripped = String::with_capacity(nfc.len());
+    for c in nfc.chars() {
+        match c {
+            '\u{01}'..='\u{08}' | '\u{0B}'..='\u{1F}' | '\u{7F}' | '\u{80}'..='\u{9F}' => {}
+            '\0' => stripped.push(' '),
+            _ => stripped.push(c),
+        }
+    }
+    let composed;
+    let stripped = if stripped.contains('\u{0E4D}') {
+        composed = stripped.replace("\u{0E4D}\u{0E32}", "\u{0E33}");
+        &composed
+    } else {
+        &stripped
+    };
+    for c in stripped.chars() {
+        match c {
+            '\u{E000}'..='\u{F8FF}' => {}
+            '\u{2018}' | '\u{2019}' if fold_quotes => out.push('\''),
+            '\u{201C}' | '\u{201D}' if fold_quotes => out.push('"'),
+            '\u{00A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' => {
+                out.push(' ')
+            }
+            '\u{FDD0}'..='\u{FDD6}' if escape_markers => {
+                out.push(char::from_u32(0xE000 + (c as u32 - 0xFDD0)).unwrap())
+            }
+            _ => out.push(c),
+        }
+    }
+}
+
+/// The public `normalize`: the measured normalization without turn markers or marker escapes.
+pub fn normalize(tables: &Tables, text: &str, fold_quotes: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    normalize_into(tables, text, fold_quotes, false, &mut out);
+    out
+}
+
+/// Recognizes reserved strings in the raw text, then normalizes the ordinary text and protects the marker codepoints.
+pub fn prepare(tables: &Tables, text: &str, meta: &Meta) -> String {
+    let text = strip_namespace(text);
+    let mut out = String::with_capacity(text.len());
+    if meta.turn_markers {
+        for part in split_turns(&text) {
+            match part {
+                Part::Text(t) => normalize_into(tables, t, meta.fold_quotes, true, &mut out),
+                Part::Turn(g) => out.push(g),
+            }
+        }
+    } else {
+        normalize_into(tables, &text, meta.fold_quotes, true, &mut out);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn namespace_strip() {
+        // `§` stands for the reserved namespace prefix
+        let ns = |s: &str| s.replace('§', &["ant", "ml:"].concat());
+        let cases = [
+            ("<§x", "<x"),
+            ("</§x", "</x"),
+            ("<//§x", "</x"),
+            ("<§§x", "<x"),
+            ("<§/§x", "<x"),
+            ("<§§§x", "<x"),
+            ("<§§>", "<§>"),
+            ("<§>", "<§>"),
+            ("<§", "<§"),
+            ("<§x<§y", "<x<y"),
+            ("<<//§x", "<</x"),
+            ("<>", "<>"),
+            ("<", "<"),
+            ("a<b<c", "a<b<c"),
+            ("x §y", "x §y"),
+            ("<§\u{1F600}", "<\u{1F600}"),
+        ];
+        for (src, want) in cases {
+            assert_eq!(strip_namespace(&ns(src)), ns(want), "input {src:?}");
+        }
+        let upper = format!("<{}x", ["ANT", "ML:"].concat());
+        assert_eq!(strip_namespace(&upper), "<x");
+    }
+
+    #[test]
+    fn turn_split() {
+        let parts = split_turns("a\n\nHuman: hi\n\nASSISTANT:x\nHuman:no");
+        let kinds: Vec<String> = parts
+            .iter()
+            .map(|p| match p {
+                Part::Text(t) => format!("T{t:?}"),
+                Part::Turn(g) => format!("U{}", *g as u32),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "T\"a\\n\\n\"",
+                "U64981",
+                "T\" hi\\n\\n\"",
+                "U64982",
+                "T\"x\\nHuman:no\""
+            ]
+        );
+    }
+
+    #[test]
+    fn folds() {
+        let t = crate::unicode::tables();
+        let n = |s: &str, fold: bool| normalize(t, s, fold);
+        assert_eq!(n("a\u{1}b\0c\u{7f}\u{85}", true), "ab c");
+        assert_eq!(n("\u{2018}x\u{2019}\u{201C}\u{201D}\u{201E}", true), "'x'\"\"\u{201E}");
+        assert_eq!(n("\u{2018}x", false), "\u{2018}x");
+        assert_eq!(n("a\u{a0}b\u{3000}c\u{2003}", false), "a b\u{3000}c ");
+        assert_eq!(n("\u{0E4D}\u{0E32}", false), "\u{0E33}");
+        assert_eq!(n("\u{0E4D}\u{E000}\u{0E32}", false), "\u{0E4D}\u{0E32}");
+        assert_eq!(n("e\u{301}", false), "\u{e9}");
+        assert_eq!(n("\u{1100}\u{1161}\u{11a8}", false), "\u{AC01}");
+        let meta = Meta {
+            message_overhead: 7,
+            fold_quotes: true,
+            allcaps_min: Some(4),
+            frame_bow: true,
+            turn_markers: true,
+        };
+        assert_eq!(prepare(t, "\u{fdd0}\u{fdd6}", &meta), "\u{e000}\u{e006}");
+    }
+}

@@ -1,0 +1,15 @@
+* text=auto
+
+# Byte-exact data and golden files (checksum-pinned; never convert line endings)
+data/*.json -text
+data/*.bin binary
+tests/data/* -text
+
+# Source and config files
+*.rs text eol=lf
+*.py text eol=lf
+*.pyi text eol=lf
+*.toml text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
