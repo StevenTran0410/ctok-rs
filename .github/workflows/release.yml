@@ -194,7 +194,7 @@ jobs:
 
       - name: Notice missing CARGO_REGISTRY_TOKEN
         if: env.CARGO_REGISTRY_TOKEN == ''
-        run: echo "CARGO_REGISTRY_TOKEN not set: skipping cargo publish"
+        run: echo "CARGO_REGISTRY_TOKEN not set, skipping cargo publish"
 
       - name: Setup Rust toolchain
         if: env.CARGO_REGISTRY_TOKEN != ''
