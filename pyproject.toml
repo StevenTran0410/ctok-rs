@@ -49,6 +49,7 @@ bench = [
     "ctok==1.4.0; python_version >= '3.12'",
     "regex==2026.5.9; python_version >= '3.12'",
     "psutil>=5",
+    "matplotlib>=3.8",
 ]
 lint = ["ruff>=0.8"]
 

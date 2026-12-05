@@ -1,37 +1,40 @@
-# ctok-rs
+<h1 align="center">ctok-rs</h1>
 
-Exact Rust port of ctok: the same Claude token counts, 30-60x faster, no worker pool.
+<p align="center">Exact Rust port of ctok: the same Claude token counts, about 30-60x faster, no worker pool.</p>
 
-[![CI](https://github.com/StevenTran0410/ctok-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/StevenTran0410/ctok-rs/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/ctok-rs)](https://pypi.org/project/ctok-rs/)
-[![crates.io](https://img.shields.io/crates/v/ctok-rs)](https://crates.io/crates/ctok-rs)
-[![Python](https://img.shields.io/pypi/pyversions/ctok-rs)](https://pypi.org/project/ctok-rs/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+<p align="center">
+  <a href="https://github.com/StevenTran0410/ctok-rs/actions/workflows/ci.yml"><img src="https://github.com/StevenTran0410/ctok-rs/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://pypi.org/project/ctok-rs/"><img src="https://img.shields.io/pypi/v/ctok-rs" alt="PyPI"></a>
+  <a href="https://pypi.org/project/ctok-rs/"><img src="https://img.shields.io/pypi/pyversions/ctok-rs" alt="Python"></a>
+  <a href="https://github.com/StevenTran0410/ctok-rs/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
+</p>
 
-**Unofficial Rust port of [sanderland/ctok](https://github.com/sanderland/ctok). Not affiliated with, endorsed by, or supported by the ctok author or Anthropic.**
+<p align="center">
+  <a href="#install">Install</a> &middot;
+  <a href="#quick-start">Quick start</a> &middot;
+  <a href="#performance">Performance</a> &middot;
+  <a href="#accuracy">Accuracy</a> &middot;
+  <a href="#how-it-works">How it works</a>
+</p>
+
+> **Unofficial Rust port of [sanderland/ctok](https://github.com/sanderland/ctok) by Sander Land. Not affiliated with, endorsed by, or supported by the ctok author or Anthropic.**
+>
+> Guarantee: for every input string, `ctok_rs.token_count(text, v) == ctok.token_count(text, v)` for `ctok` 1.4.0.
 
 ## Why
 
-`ctok` reconstructs Claude token counts offline with no API calls or network access. Upstream `ctok` is pure Python: exact, but it counts roughly 0.3-0.5 M characters per second on a modern desktop and relies on host `regex` and `unicodedata`, so bulk counting often pushes callers toward process pools.
+- **Exact**: reconstructs Claude token counts offline with no API calls or network access, guaranteed to match `ctok` 1.4.0 on every input string.
+- **Fast**: compiles the counting pipeline to Rust for about 30-60x higher throughput on a single thread (versus roughly 0.3-0.5 M characters per second in pure Python `ctok`), eliminating the need for process worker pools.
+- **Light**: zero runtime dependencies, embedded vocabularies, frozen Unicode tables (no host `regex` or `unicodedata` dependency), and 8.7x faster cold start (39 ms vs. 339 ms).
 
-`ctok-rs` compiles the counting pipeline to Rust with embedded vocabularies and frozen Unicode tables. It returns the exact same count on a single thread, runs 30-60x faster, and needs no worker pool:
-
-> Guarantee: for every input string, `ctok_rs.token_count(text, v) == ctok.token_count(text, v)` for `ctok` 1.4.0.
-
-Only counting is ported. `tokenize()`, `pieces()`, `witness()`, and the `ctok` CLI are not part of `ctok-rs`.
+Only counting is ported; `tokenize()`, `pieces()`, `witness()`, and the `ctok` CLI are not part of `ctok-rs`.
 
 ## Install
 
-Python (wheels for Linux `manylinux`/`musllinux` `x86_64` + `aarch64`, Windows `x64`, macOS `x86_64` + `arm64`; Python >= 3.10, one `abi3` wheel per platform, zero runtime dependencies):
+Python (one `abi3` wheel per platform for Linux `manylinux`/`musllinux` `x86_64` + `aarch64`, Windows `x64`, and macOS `x86_64` + `arm64`; Python >= 3.10, zero runtime dependencies):
 
 ```bash
 pip install ctok-rs
-```
-
-Rust crate:
-
-```bash
-cargo add ctok-rs
 ```
 
 Building the Python package from source (requires a Rust toolchain):
@@ -73,7 +76,13 @@ token_count("hello, world", "4.8")  # 10
 
 `ctok_rs.compat` mirrors `ctok`'s signatures for `token_count`, `normalize`, and `marked_stream`. It also exposes `tokenize`, `pieces`, and `witness`, which delegate to upstream `ctok` if installed and raise `ImportError` (`not ported; install ctok==1.4.0`) otherwise.
 
-### Rust
+### Use from Rust
+
+Optional: add the crate as a git dependency in `Cargo.toml`.
+
+```toml
+ctok-rs = { git = "https://github.com/StevenTran0410/ctok-rs", tag = "v0.1.0" }
+```
 
 ```rust
 use ctok_rs::{token_count, Family, TokenCounter};
@@ -90,66 +99,17 @@ fn main() -> Result<(), ctok_rs::Error> {
 }
 ```
 
-## Supported versions
-
-| Requested version | Family | Model generation |
-|---|---|---|
-| `"3.0" <= version < "4.7"` | `v3` (default) | Claude 3 through Opus 4.6 |
-| `"4.7" <= version < "4.8"` | `v4.7` | Opus 4.7 |
-| `version >= "4.8"` | `v4.8` | Opus 4.8, Sonnet 5, and Fable 5 (`v4.7` vocabulary under a 6-token bow-less frame) |
-
-Version routing rules match upstream `ctok`:
-- `version` must be a `str` (`&str` in Rust); passing a `float` in Python raises `TypeError`.
-- Dotted components are compared as integers, with missing trailing components treated as `0` (so `"5" == "5.0"` and `"4.10"` is after `"4.9"`).
-- Versions below `"3.0"` or unparseable version strings raise `NotImplementedError` in Python and `Error::UnknownVersion` in Rust.
-
-Versioning policy: `ctok-rs` X.Y.Z tracks upstream `ctok` 1.4.0 (`ctok_rs.UPSTREAM_CTOK_VERSION`); a new upstream release ships as a new `ctok-rs` minor version; the patch number is for fixes of this port.
-
-| `ctok-rs` | Upstream `ctok` |
-|---|---|
-| `0.1.x` | `1.4.0` |
-
-## Accuracy
-
-`ctok-rs` is verified on two axes:
-
-1. **Parity with upstream `ctok` 1.4.0**: byte-for-byte identical counts on every document of upstream's shipped corpora (UDHR 501 languages, Rosetta Code, Rosetta Code held-out, MultiPL-E) across `v3`, `v4.7`, and `v4.8`, plus the deterministic fuzz generator and an exhaustive sweep of every Unicode codepoint:
-
-| Dataset | Texts | v3 mismatches | v4.7 mismatches | v4.8 mismatches |
-|---|---:|---:|---:|---:|
-| UDHR (501 languages) | 501 | 0 | 0 | 0 |
-| Rosetta Code | 1,741 | 0 | 0 | 0 |
-| Rosetta Code held-out | 250 | 0 | 0 | 0 |
-| MultiPL-E (22 languages) | 22 | 0 | 0 | 0 |
-| Fuzz (seeds 0-3, 4000 texts each) | 16,000 | 0 | 0 | 0 |
-| Every codepoint: bare, in a word, after a space | 3,344,384 | 0 | 0 | 0 |
-
-2. **Exact-match counts against recorded `count_tokens` API values** published by upstream (`ctok-rs` reproduces upstream's exact-match counts because its outputs are identical to upstream):
-
-| Corpus | Documents | Recorded family | ctok matches recorded | ctok-rs matches recorded |
-|---|---:|---|---:|---:|
-| UDHR (501 languages) | 501 | v3 | 501 / 501 | 501 / 501 |
-| UDHR (501 languages) | 501 | v4.7 | 501 / 501 | 501 / 501 |
-| Rosetta Code | 1741 | v3 | 1741 / 1741 | 1741 / 1741 |
-| Rosetta Code | 1741 | v4.7 | 1741 / 1741 | 1741 / 1741 |
-| Rosetta Code held-out | 250 | v3 | 250 / 250 | 250 / 250 |
-| Rosetta Code held-out | 250 | v4.7 | 250 / 250 | 250 / 250 |
-| MultiPL-E (22 languages) | 22 | v3 | 22 / 22 | 22 / 22 |
-| MultiPL-E (22 languages) | 22 | v4.7 | 22 / 22 | 22 / 22 |
-
-Reproduce the parity checks locally with upstream `ctok==1.4.0` installed:
-
-```bash
-python tools/fuzz_parity.py --seeds 0-3 --n 20000
-python tools/fuzz_parity.py --all-codepoints
-pytest
-```
-
-Parity is pinned against `ctok` 1.4.0 running on Python 3.12 with `regex` 2026.5.9 and `unicodedata` 15.0.0 (`ctok_rs.UNICODE_PROVENANCE`). Because those Unicode tables are frozen at build time, results do not depend on the caller's Python or `regex` version. Accuracy relative to the live Claude API is identical to [upstream's measured accuracy](https://github.com/sanderland/ctok#measured-accuracy), neither better nor worse.
-
 ## Performance
 
-Measured on AMD Ryzen 7 5700X 8-Core Processor (16 logical CPUs), 47.9 GiB RAM, Windows 11, Python 3.12.10, ctok-rs 0.1.0 (release build) against ctok 1.4.0, 2026-12-05. The machine was a normal desktop with unrelated background load (roughly 45-55% CPU in total during the run); all counting is single-threaded.
+Measured on AMD Ryzen 7 5700X 8-Core Processor (16 logical CPUs), 47.9 GiB RAM, Windows 11, Python 3.12.10, `ctok-rs` 0.1.0 (release build) against `ctok` 1.4.0, 2026-12-05; all counting is single-threaded. The machine was a normal desktop with unrelated background load (roughly 45-55% CPU in total during the run).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/throughput-dark.svg">
+  <img src="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/throughput-light.svg" alt="Horizontal bar chart of single-threaded throughput on version 3.0 across five corpora: ctok-rs counts 11.5 to 18.3 million characters per second, ctok 0.32 to 0.40 million. Other versions are in the table below." width="100%">
+</picture>
+
+<details>
+<summary>Exact numbers</summary>
 
 | Version | Dataset | Characters | ctok-rs (chars/s) | ctok (chars/s) | Speedup |
 |---|---|---:|---:|---:|---:|
@@ -169,31 +129,119 @@ Measured on AMD Ryzen 7 5700X 8-Core Processor (16 logical CPUs), 47.9 GiB RAM, 
 | 4.8 | MultiPL-E | 457,800 | 25,631,551 | 429,433 | 59.7x |
 | 4.8 | synthetic text | 2,000,000 | 12,700,251 | 433,077 | 29.3x |
 
+</details>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/speedup-dark.svg">
+  <img src="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/speedup-light.svg" alt="Dot plot of ctok-rs speedup over ctok per corpus and version: 29.3x to 59.7x overall (32.1x to 46.3x on version 3.0, 31.5x to 53.3x on 4.7, 29.3x to 59.7x on 4.8)." width="100%">
+</picture>
+
+`ctok-rs` is 29x to 60x faster than `ctok` on every corpus and version (exact speedups are in the table under the throughput chart).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/resources-dark.svg">
+  <img src="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/resources-light.svg" alt="Two bar charts: cold start is 39 ms for ctok-rs vs 339 ms for ctok, and peak memory on the UDHR corpus is 59.8 MiB vs 95.5 MiB. Idle memory is equal at 28.9 vs 29.0 MiB." width="100%">
+</picture>
+
+<details>
+<summary>Exact numbers</summary>
+
 | | Cold start (import + first count, v3) | Idle RSS | Peak RSS on the UDHR corpus |
 |---|---:|---:|---:|
 | ctok-rs | 39 ms | 28.9 MiB | 59.8 MiB |
 | ctok | 339 ms | 29.0 MiB | 95.5 MiB |
 
-The synthetic text is 2,000,000 characters (deterministic mix of prose, code, JSON, numbers, URLs and several scripts); ctok counts a 500,000-character prefix of it because it is slow, so its figure is still characters per second. The upstream corpora are counted in full by both libraries.
+</details>
 
-Methodology: single-threaded, best of N runs with warm vocabularies; cold-start load latency and peak RSS memory are measured separately. Reproduce locally with:
+### Methodology
+
+The synthetic text is 2,000,000 characters (deterministic mix of prose, code, JSON, numbers, URLs and several scripts); `ctok` counts a 500,000-character prefix of it because it is slow, so its figure is still characters per second. The upstream corpora are counted in full by both libraries. Throughput is single-threaded, best of N runs with warm vocabularies; cold-start load latency and peak RSS memory are measured separately.
+
+Reproduce locally with `python benchmarks/bench.py`; raw results from the run above are in [benchmarks/results/ryzen7-5700x-windows11-2026-12-05.json](https://github.com/StevenTran0410/ctok-rs/blob/main/benchmarks/results/ryzen7-5700x-windows11-2026-12-05.json). Charts are generated by `python benchmarks/plot.py` from the committed JSON (needs `matplotlib`).
+
+## Accuracy
+
+`ctok-rs` is verified on two axes: exact byte-for-byte parity with upstream `ctok` 1.4.0 across all shipped corpora, fuzz suites, and Unicode codepoints, and 100% exact-match reproduction of upstream's recorded `count_tokens` API values.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/accuracy-dark.svg">
+  <img src="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/accuracy-light.svg" alt="Check-mark matrix: 0 mismatches against ctok 1.4.0 on v3, v4.7 and v4.8 across UDHR (501 texts), Rosetta Code (1,741), Rosetta Code held-out (250), MultiPL-E (22), fuzz (16,000) and every Unicode codepoint (3,344,384); plus exact matches with recorded count_tokens values on v3 and v4.7 for all four corpora (501/501, 1,741/1,741, 250/250, 22/22)." width="100%">
+</picture>
+
+<details>
+<summary>Exact numbers: parity with upstream ctok 1.4.0</summary>
+
+| Dataset | Texts | v3 mismatches | v4.7 mismatches | v4.8 mismatches |
+|---|---:|---:|---:|---:|
+| UDHR (501 languages) | 501 | 0 | 0 | 0 |
+| Rosetta Code | 1,741 | 0 | 0 | 0 |
+| Rosetta Code held-out | 250 | 0 | 0 | 0 |
+| MultiPL-E (22 languages) | 22 | 0 | 0 | 0 |
+| Fuzz (seeds 0-3, 4000 texts each) | 16,000 | 0 | 0 | 0 |
+| Every codepoint: bare, in a word, after a space | 3,344,384 | 0 | 0 | 0 |
+
+</details>
+
+<details>
+<summary>Exact numbers: recorded count_tokens API values</summary>
+
+| Corpus | Documents | Recorded family | ctok matches recorded | ctok-rs matches recorded |
+|---|---:|---|---:|---:|
+| UDHR (501 languages) | 501 | v3 | 501 / 501 | 501 / 501 |
+| UDHR (501 languages) | 501 | v4.7 | 501 / 501 | 501 / 501 |
+| Rosetta Code | 1741 | v3 | 1741 / 1741 | 1741 / 1741 |
+| Rosetta Code | 1741 | v4.7 | 1741 / 1741 | 1741 / 1741 |
+| Rosetta Code held-out | 250 | v3 | 250 / 250 | 250 / 250 |
+| Rosetta Code held-out | 250 | v4.7 | 250 / 250 | 250 / 250 |
+| MultiPL-E (22 languages) | 22 | v3 | 22 / 22 | 22 / 22 |
+| MultiPL-E (22 languages) | 22 | v4.7 | 22 / 22 | 22 / 22 |
+
+</details>
+
+Reproduce the parity checks locally with upstream `ctok==1.4.0` installed:
 
 ```bash
-python benchmarks/bench.py
+python tools/fuzz_parity.py --seeds 0-3 --n 20000
+python tools/fuzz_parity.py --all-codepoints
+pytest
 ```
 
-The raw results of the run above are in [benchmarks/results/ryzen7-5700x-windows11-2026-12-05.json](benchmarks/results/ryzen7-5700x-windows11-2026-12-05.json).
+Parity is pinned against `ctok` 1.4.0 running on Python 3.12 with `regex` 2026.5.9 and `unicodedata` 15.0.0 (`ctok_rs.UNICODE_PROVENANCE`). Because those Unicode tables are frozen at build time, results do not depend on the caller's Python or `regex` version. Accuracy relative to the live Claude API is identical to [upstream's measured accuracy](https://github.com/sanderland/ctok#measured-accuracy), neither better nor worse.
+
+## Supported versions
+
+| Requested version | Family | Model generation |
+|---|---|---|
+| `"3.0" <= version < "4.7"` | `v3` (default) | Claude 3 through Opus 4.6 |
+| `"4.7" <= version < "4.8"` | `v4.7` | Opus 4.7 |
+| `version >= "4.8"` | `v4.8` | Opus 4.8, Sonnet 5, and Fable 5 (`v4.7` vocabulary under a 6-token bow-less frame) |
+
+Version routing rules match upstream `ctok`:
+- `version` must be a `str` (`&str` in Rust); passing a `float` in Python raises `TypeError`.
+- Dotted components are compared as integers, with missing trailing components treated as `0` (so `"5" == "5.0"` and `"4.10"` is after `"4.9"`).
+- Versions below `"3.0"` or unparseable version strings raise `NotImplementedError` in Python and `Error::UnknownVersion` in Rust.
+
+Versioning policy: `ctok-rs` X.Y.Z tracks upstream `ctok` 1.4.0 (`ctok_rs.UPSTREAM_CTOK_VERSION`); a new upstream release ships as a new `ctok-rs` minor version, while the patch number is for fixes of this port.
+
+| `ctok-rs` | Upstream `ctok` |
+|---|---|
+| `0.1.x` | `1.4.0` |
 
 ## How it works
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/pipeline-dark.svg">
+  <img src="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/pipeline-light.svg" alt="Pipeline diagram: text goes through normalization and marked-stream rewriting, a reverse trie over 48,813 (v3) or 15,283 (v4.7, v4.8) pieces, and minimum-cost tiling with frame overhead, and yields the token count." width="100%">
+</picture>
+
 Counting a single user message proceeds in three stages:
 
-1. **Normalization stream**: reserved-string recognition strips the reserved tool-call namespace tag when it follows `<`, `</`, or `<//` before a non-bracket character (collapsing `<//` to `</`), and in `v3`/`v4.7` splits `Human:` and `Assistant:` immediately after two or more newlines into turn markers. Ordinary text undergoes Unicode NFC, control and private-use stripping, space-like folding, and curly-quote folding (`v3` only). Characters are classified into runs, case-marked (`⟨shift⟩`, `⟨caps⟩`), framed with word-boundary markers (`⟨bow⟩`, `⟨eow⟩`), and passed through a seam rewrite to yield the marked stream.
-2. **Reverse trie**: the family vocabulary of 48,813 pieces (`v3`) or 15,283 pieces (`v4.7` and `v4.8`) is indexed in a reverse character trie for fast suffix-to-start transitions during dynamic programming.
-3. **Minimum-cost tiling**: dynamic programming finds the minimum-cost tiling over the marked stream (breaking equal-cost ties in favor of the longest first tile, while preserving right-to-left three-digit grouping on ASCII digit runs), pricing uncovered characters by UTF-8 byte length, adding the trailing-newline frame tail, and adding the fixed per-message frame overhead (`v3`: 7, `v4.7`: 11, `v4.8`: 6).
+1. **Normalization stream**: Strips the reserved tool-call namespace tag after `<`, `</`, or `<//` before a non-bracket character (collapsing `<//` to `</`), and in `v3`/`v4.7` splits `Human:`/`Assistant:` after two or more newlines into turn markers. Ordinary text gets Unicode NFC, control and private-use stripping, space-like folding, curly-quote folding (`v3` only), run classification, case marking (`⟨shift⟩`, `⟨caps⟩`), word-boundary framing (`⟨bow⟩`, `⟨eow⟩`), and a seam rewrite.
+2. **Reverse trie**: Indexes the family vocabulary of 48,813 pieces (`v3`) or 15,283 pieces (`v4.7` and `v4.8`) in a reverse character trie for fast suffix-to-start transitions during dynamic programming.
+3. **Minimum-cost tiling**: Finds the minimum-cost tiling over the marked stream (breaking equal-cost ties in favor of the longest first tile while preserving right-to-left three-digit grouping on ASCII digit runs), prices uncovered characters by UTF-8 byte length, and adds the trailing-newline frame tail plus fixed per-message frame overhead (`v3`: 7, `v4.7`: 11, `v4.8`: 6).
 
 Differences from upstream's implementation:
-- Unicode facts and NFC data are frozen into [data/unicode_tables.bin](data/unicode_tables.bin) by [tools/gen_unicode_tables.py](tools/gen_unicode_tables.py), so `regex` and `unicodedata` are not needed at run time.
+- Unicode facts and NFC data are frozen into [data/unicode_tables.bin](https://github.com/StevenTran0410/ctok-rs/blob/main/data/unicode_tables.bin) by [tools/gen_unicode_tables.py](https://github.com/StevenTran0410/ctok-rs/blob/main/tools/gen_unicode_tables.py), so `regex` and `unicodedata` are not needed at run time.
 - Vocabularies are embedded in the binary and verified against pinned SHA-256 digests (`PIECES_V3_SHA256`, `PIECES_V4_7_SHA256`) at load time, failing loudly on any mismatch.
 - `token_counts` releases the Python GIL while Rust processes the batch.
 
@@ -207,7 +255,7 @@ Differences from upstream's implementation:
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines. Every change must preserve exact parity with upstream `ctok` 1.4.0 (zero mismatches across all corpus, fuzz, and codepoint checks). Run the full suite locally with:
+See [CONTRIBUTING.md](https://github.com/StevenTran0410/ctok-rs/blob/main/CONTRIBUTING.md) for guidelines. Every change must preserve exact parity with upstream `ctok` 1.4.0 (zero mismatches across all corpus, fuzz, and codepoint checks). Run the full suite locally with:
 
 ```bash
 pytest
@@ -216,9 +264,9 @@ python tools/fuzz_parity.py --seeds 0-3 --n 20000
 
 ## Credits and license
 
-`ctok-rs` is a Rust port of [sanderland/ctok](https://github.com/sanderland/ctok) by Sander Land, based on the research documented in [On the biology of Claude's tokenizer](https://tokencontributions.substack.com/p/on-the-biology-of-claudes-tokenizer). The embedded vocabularies and counting logic are upstream's work, ported under the MIT license.
+> `ctok-rs` is a Rust port of [sanderland/ctok](https://github.com/sanderland/ctok) by Sander Land, based on the research documented in [On the biology of Claude's tokenizer](https://tokencontributions.substack.com/p/on-the-biology-of-claudes-tokenizer). The embedded vocabularies and counting logic are upstream's work, ported under the MIT license.
 
-Licensed under the MIT License: Copyright (c) 2026 Sander Land and Copyright (c) 2026 StevenTran0410. See [LICENSE](LICENSE) and [LICENSE.upstream](LICENSE.upstream).
+Licensed under the MIT License: Copyright (c) 2026 Sander Land and Copyright (c) 2026 StevenTran0410. See [LICENSE](https://github.com/StevenTran0410/ctok-rs/blob/main/LICENSE) and [LICENSE.upstream](https://github.com/StevenTran0410/ctok-rs/blob/main/LICENSE.upstream).
 
 The test corpora (UDHR, Rosetta Code, MultiPL-E) are downloaded from upstream's repository for tests and benchmarks and are not redistributed here; each remains under its own license.
 

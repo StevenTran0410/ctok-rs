@@ -1,0 +1,18 @@
+{
+  "_comment": "Parity numbers for ctok-rs 0.1.0 vs ctok 1.4.0, copied from the README tables (tools/parity_report.py output).",
+  "versions": ["v3", "v4.7", "v4.8"],
+  "mismatches": [
+    {"dataset": "UDHR (501 languages)", "texts": 501, "v3": 0, "v4.7": 0, "v4.8": 0},
+    {"dataset": "Rosetta Code", "texts": 1741, "v3": 0, "v4.7": 0, "v4.8": 0},
+    {"dataset": "Rosetta Code held-out", "texts": 250, "v3": 0, "v4.7": 0, "v4.8": 0},
+    {"dataset": "MultiPL-E (22 languages)", "texts": 22, "v3": 0, "v4.7": 0, "v4.8": 0},
+    {"dataset": "Fuzz (seeds 0-3, 4000 texts each)", "texts": 16000, "v3": 0, "v4.7": 0, "v4.8": 0},
+    {"dataset": "Every codepoint (bare, in a word, after a space)", "texts": 3344384, "v3": 0, "v4.7": 0, "v4.8": 0}
+  ],
+  "recorded": [
+    {"dataset": "UDHR (501 languages)", "documents": 501, "v3": 501, "v4.7": 501},
+    {"dataset": "Rosetta Code", "documents": 1741, "v3": 1741, "v4.7": 1741},
+    {"dataset": "Rosetta Code held-out", "documents": 250, "v3": 250, "v4.7": 250},
+    {"dataset": "MultiPL-E (22 languages)", "documents": 22, "v3": 22, "v4.7": 22}
+  ]
+}
