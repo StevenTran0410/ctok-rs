@@ -81,7 +81,7 @@ token_count("hello, world", "4.8")  # 10
 Optional: add the crate as a git dependency in `Cargo.toml`.
 
 ```toml
-ctok-rs = { git = "https://github.com/StevenTran0410/ctok-rs", tag = "v0.1.0" }
+ctok-rs = { git = "https://github.com/StevenTran0410/ctok-rs", tag = "v0.1.1" }
 ```
 
 ```rust

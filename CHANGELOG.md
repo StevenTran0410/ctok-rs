@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-06
+
+### Changed
+
+- README: charts for throughput, speedup, start-up and memory, and accuracy; exact numbers kept in collapsible tables.
+- PyPI only: the crates.io badge, install line and release job are removed.
+ change to the counting code: counts are identical to 0.1.0.
+
 ## [0.1.0] - 2026-12-06
 
 ### Added
