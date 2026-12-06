@@ -262,13 +262,17 @@ mod tests {
 
     fn trie_contains(trie: &Trie, piece: &str) -> bool {
         let mut node = 0u32;
+        let mut term = false;
         for c in piece.chars().rev() {
-            match trie.get(node, c) {
-                Some(next) => node = next,
+            match trie.step(node, c) {
+                Some((next, is_term)) => {
+                    node = next;
+                    term = is_term;
+                }
                 None => return false,
             }
         }
-        trie.is_term(node)
+        term
     }
 
     fn engine_char_cost(model: &Model, ch: char) -> u32 {

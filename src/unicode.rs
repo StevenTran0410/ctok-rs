@@ -1,6 +1,6 @@
 //! Unicode facts frozen from the reference implementation (see `tools/gen_unicode_tables.py`):
 //! per-character classes and flags, lowercase mappings, and the canonical (NFC) data.
-use crate::types::{CharFacts, FactSource};
+use crate::types::{CharFacts, FactSource, Facts, F_LOWSELF};
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
@@ -19,6 +19,7 @@ const N_COUNT: u32 = V_COUNT * T_COUNT;
 const S_COUNT: u32 = L_COUNT * N_COUNT;
 
 pub struct Tables {
+    ascii_words: [u16; 128],
     stage1: Vec<u16>,
     stage2: Vec<u16>,
     /// (codepoint, lowercase length, lowercase chars)
@@ -62,8 +63,11 @@ fn parse() -> Tables {
     r.pos += meta_len;
     let n1 = r.u32() as usize;
     let nblocks = r.u32() as usize;
-    let stage1 = (0..n1).map(|_| r.u16()).collect();
-    let stage2 = (0..nblocks * 256).map(|_| r.u16()).collect();
+    let stage1: Vec<u16> = (0..n1).map(|_| r.u16()).collect();
+    let stage2: Vec<u16> = (0..nblocks * 256).map(|_| r.u16()).collect();
+    let mut ascii_words = [0u16; 128];
+    let block0 = stage1[0] as usize;
+    ascii_words.copy_from_slice(&stage2[(block0 << 8)..(block0 << 8) + 128]);
     let n = r.u32();
     let low = (0..n)
         .map(|_| {
@@ -83,6 +87,7 @@ fn parse() -> Tables {
     let comp = (0..n).map(|_| (r.u32(), r.u32(), r.u32())).collect();
     assert_eq!(r.pos, BLOB.len(), "corrupt unicode_tables.bin");
     Tables {
+        ascii_words,
         stage1,
         stage2,
         low,
@@ -109,6 +114,9 @@ impl Tables {
     #[inline]
     fn word(&self, c: char) -> u16 {
         let cp = c as usize;
+        if cp < 128 {
+            return self.ascii_words[cp];
+        }
         let block = self.stage1[cp >> 8] as usize;
         self.stage2[(block << 8) | (cp & 0xFF)]
     }
@@ -174,9 +182,37 @@ impl Tables {
         char::from_u32(self.comp[i].2)
     }
 
+    fn is_all_plain(&self, s: &str) -> bool {
+        if s.is_ascii() {
+            return true;
+        }
+        let bytes = s.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            // Every ASCII byte has PLAIN_BIT set, so skip pure-ASCII 8-byte chunks without table lookups.
+            if i + 8 <= bytes.len() {
+                let w = u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
+                if (w & 0x8080_8080_8080_8080) == 0 {
+                    i += 8;
+                    continue;
+                }
+            }
+            if bytes[i] < 0x80 {
+                i += 1;
+                continue;
+            }
+            let c = s[i..].chars().next().unwrap();
+            if !self.is_plain(c) {
+                return false;
+            }
+            i += c.len_utf8();
+        }
+        true
+    }
+
     /// Unicode NFC of `s`, identical to `unicodedata.normalize("NFC", s)` of the host the tables came from.
     pub fn nfc<'a>(&self, s: &'a str) -> Cow<'a, str> {
-        if s.chars().all(|c| self.is_plain(c)) {
+        if self.is_all_plain(s) {
             return Cow::Borrowed(s);
         }
         let mut buf: Vec<char> = Vec::with_capacity(s.len());
@@ -227,19 +263,101 @@ impl Tables {
 impl FactSource for Tables {
     #[inline]
     fn facts(&self, c: char) -> Option<CharFacts> {
-        let w = self.word(c);
-        let flags = ((w >> 5) & 0xFF) as u8;
-        let (low, low_n) = if flags & crate::types::F_LOWSELF != 0 {
+        let f = Facts(Tables::word(self, c));
+        let (low, low_n) = if f.lowself() {
             ([c, '\0', '\0'], 1)
         } else {
-            self.lowercase(c)
+            Tables::lowercase(self, c)
         };
         Some(CharFacts {
-            cls: (w & 7) as u8,
-            hk: ((w >> 3) & 3) as u8,
-            flags: flags & !crate::types::F_LOWSELF,
+            cls: f.cls(),
+            hk: f.hk(),
+            flags: f.flags() & !F_LOWSELF,
             low,
             low_n,
         })
+    }
+
+    #[inline]
+    fn word(&self, c: char) -> Option<u16> {
+        Some(Tables::word(self, c))
+    }
+
+    #[inline]
+    fn lowercase(&self, c: char) -> ([char; 3], u8) {
+        Tables::lowercase(self, c)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ascii_fast_path_and_lowself_match_all_chars() {
+        let t = tables();
+        for c in '\0'..=char::MAX {
+            let cp = c as usize;
+            let two_stage = t.stage2[((t.stage1[cp >> 8] as usize) << 8) | (cp & 0xFF)];
+            assert_eq!(Tables::word(t, c), two_stage, "word mismatch at U+{cp:04X}");
+            let f = Facts(two_stage);
+            let cf = FactSource::facts(t, c).unwrap();
+            assert_eq!(
+                (f.cls(), f.hk(), f.flags() & !F_LOWSELF),
+                (cf.cls, cf.hk, cf.flags),
+                "flags mismatch at U+{cp:04X}"
+            );
+            let (low, low_n) = if f.lowself() {
+                ([c, '\0', '\0'], 1)
+            } else {
+                FactSource::lowercase(t, c)
+            };
+            assert_eq!(&low[..low_n as usize], cf.low(), "lowercase mismatch at U+{cp:04X}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod plain_tests {
+    use super::*;
+
+    #[test]
+    fn ascii_all_plain() {
+        let t = tables();
+        for b in 0u8..128 {
+            assert!(t.is_plain(b as char), "ASCII byte {b:#04x} is not plain");
+        }
+    }
+
+    #[test]
+    fn is_all_plain_matches_char_loop() {
+        let t = tables();
+        let mut samples = vec![
+            String::new(),
+            "a".repeat(1),
+            "a".repeat(7),
+            "a".repeat(8),
+            "a".repeat(9),
+            "a".repeat(64),
+            "e\u{301}".to_string(),
+            "abcdefgh\u{301}ijklmnop".to_string(),
+            "abcdefg\u{301}ijklmnop".to_string(),
+            "\u{e9}".repeat(5),
+            "\u{1100}\u{1161}\u{11a8}".to_string(),
+        ];
+        for pad in 0..17 {
+            let prefix = "x".repeat(pad);
+            samples.push(format!("{prefix}\u{e9}abcdefghi"));
+            samples.push(format!("{prefix}e\u{301}abcdefghi"));
+            samples.push(format!("{prefix}\u{1F600}abcdefgh"));
+        }
+        for s in &samples {
+            let expected = s.chars().all(|c| t.is_plain(c));
+            assert_eq!(t.is_all_plain(s), expected, "mismatch for {s:?}");
+            let cow = t.nfc(s);
+            if expected {
+                assert!(matches!(cow, Cow::Borrowed(_)));
+            }
+        }
     }
 }

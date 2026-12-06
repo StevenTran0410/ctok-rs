@@ -12,10 +12,10 @@ fn trim_vec<T>(v: &mut Vec<T>) {
     }
 }
 
-struct StreamBufsGuard<'a>(&'a mut (Vec<CharFacts>, Vec<Run>, Vec<char>));
+struct StreamBufsGuard<'a>(&'a mut (Vec<Facts>, Vec<Run>, Vec<char>));
 
 thread_local! {
-    static STREAM_BUFS: RefCell<(Vec<CharFacts>, Vec<Run>, Vec<char>)> =
+    static STREAM_BUFS: RefCell<(Vec<Facts>, Vec<Run>, Vec<char>)> =
         const { RefCell::new((Vec::new(), Vec::new(), Vec::new())) };
 }
 
@@ -36,7 +36,7 @@ struct Run {
     colon: bool,
 }
 
-fn push_run(fs: &[CharFacts], runs: &mut Vec<Run>, mut cls: u8, start: usize, end: usize) {
+fn push_run(fs: &[Facts], runs: &mut Vec<Run>, mut cls: u8, start: usize, end: usize) {
     let mut colon = false;
     if cls == TURN {
         cls = PUNCT;
@@ -47,9 +47,9 @@ fn push_run(fs: &[CharFacts], runs: &mut Vec<Run>, mut cls: u8, start: usize, en
         return;
     }
     let mut sub_start = start;
-    let mut kind = fs[start].hk;
-    for (idx, f) in fs.iter().enumerate().take(end).skip(start + 1) {
-        if !(f.sel() || f.hk == kind) {
+    let mut kind = fs[start].hk();
+    for (idx, &f) in fs.iter().enumerate().take(end).skip(start + 1) {
+        if !(f.sel() || f.hk() == kind) {
             runs.push(Run {
                 cls: HARD,
                 start: sub_start,
@@ -57,7 +57,7 @@ fn push_run(fs: &[CharFacts], runs: &mut Vec<Run>, mut cls: u8, start: usize, en
                 colon: false,
             });
             sub_start = idx;
-            kind = f.hk;
+            kind = f.hk();
         }
     }
     runs.push(Run {
@@ -68,16 +68,20 @@ fn push_run(fs: &[CharFacts], runs: &mut Vec<Run>, mut cls: u8, start: usize, en
     });
 }
 
-fn split_runs(fs: &[CharFacts], runs: &mut Vec<Run>) {
+fn split_runs(fs: &[Facts], runs: &mut Vec<Run>) {
     runs.clear();
     if fs.is_empty() {
         return;
     }
-    let f0 = &fs[0];
-    let mut cur_cls = if f0.cls == WORDY && f0.stray() { STRAY } else { f0.cls };
+    let f0 = fs[0];
+    let mut cur_cls = if f0.cls() == WORDY && f0.stray() {
+        STRAY
+    } else {
+        f0.cls()
+    };
     let mut cur_start = 0usize;
-    for (idx, f) in fs.iter().enumerate().skip(1) {
-        let c = f.cls;
+    for (idx, &f) in fs.iter().enumerate().skip(1) {
+        let c = f.cls();
         // a stray run also takes further stray wordy characters; this test must precede the class test
         if (cur_cls == STRAY && c == WORDY && f.stray()) || c == cur_cls {
             continue;
@@ -95,21 +99,21 @@ fn split_runs(fs: &[CharFacts], runs: &mut Vec<Run>) {
 }
 
 #[inline]
-fn has_border_flag(f: &CharFacts) -> bool {
+fn has_border_flag(f: Facts) -> bool {
     f.sel() || f.mlp() || f.dborder()
 }
 
 #[inline]
-fn hard_bow(fs: &[CharFacts], r: Run) -> bool {
-    has_border_flag(&fs[r.start])
+fn hard_bow(fs: &[Facts], r: Run) -> bool {
+    has_border_flag(fs[r.start])
 }
 
 #[inline]
-fn hard_eow(fs: &[CharFacts], r: Run) -> bool {
+fn hard_eow(fs: &[Facts], r: Run) -> bool {
     if r.colon {
         return true;
     }
-    has_border_flag(&fs[r.end - 1])
+    has_border_flag(fs[r.end - 1])
 }
 
 #[inline]
@@ -130,7 +134,7 @@ fn is_contraction_suffix(span: &[char]) -> bool {
             .any(|s| s.len() == span.len() && s.bytes().zip(span).all(|(b, &c)| b as u32 == c as u32))
 }
 
-fn contraction_seam(fs: &[CharFacts], norm: &[char], runs: &[Run], i: usize) -> bool {
+fn contraction_seam(fs: &[Facts], norm: &[char], runs: &[Run], i: usize) -> bool {
     if i == 0 {
         return false;
     }
@@ -161,8 +165,43 @@ fn borders_space(meta: &Meta, norm: &[char], runs: &[Run], i: usize, right: bool
     r.cls == SPACE && norm[r.start] == ' ' && (r.end - r.start == 1 || norm[r.start + 1] != ' ')
 }
 
+#[inline]
+fn lowercase_of<F: FactSource + ?Sized>(source: &F, f: Facts, c: char) -> ([char; 3], u8) {
+    if f.lowself() {
+        ([c, '\0', '\0'], 1)
+    } else {
+        source.lowercase(c)
+    }
+}
+
+#[inline]
+fn low_is_self<F: FactSource + ?Sized>(source: &F, f: Facts, c: char) -> bool {
+    if f.lowself() {
+        return true;
+    }
+    let (low, n) = source.lowercase(c);
+    n == 1 && low[0] == c
+}
+
+#[inline]
+fn push_low<F: FactSource + ?Sized>(source: &F, f: Facts, c: char, out: &mut Vec<char>) {
+    if f.lowself() {
+        out.push(c);
+        return;
+    }
+    let (low, n) = source.lowercase(c);
+    out.extend_from_slice(&low[..n as usize]);
+}
+
 /// `span` and `fs` cover the same characters.
-fn mark_case(fs: &[CharFacts], span: &[char], allcaps_min: Option<usize>, head_mark: bool, out: &mut Vec<char>) {
+fn mark_case<F: FactSource + ?Sized>(
+    source: &F,
+    fs: &[Facts],
+    span: &[char],
+    allcaps_min: Option<usize>,
+    head_mark: bool,
+    out: &mut Vec<char>,
+) {
     out.clear();
     if head_mark {
         out.extend_from_slice(span);
@@ -173,15 +212,15 @@ fn mark_case(fs: &[CharFacts], span: &[char], allcaps_min: Option<usize>, head_m
         let any_tail_upper = tail
             .iter()
             .zip(&fs[1..])
-            .any(|(&c, f)| c != '\u{0130}' && c != '\u{1e9e}' && f.upper());
+            .any(|(&c, &f)| c != '\u{0130}' && c != '\u{1e9e}' && f.upper());
         if fs[0].upper() && span[0] != '\u{0130}' && span[0] != '\u{1e9e}' && !any_tail_upper {
             out.push(SHIFT);
-            out.extend_from_slice(fs[0].low());
-            for (&c, f) in tail.iter().zip(&fs[1..]) {
+            push_low(source, fs[0], span[0], out);
+            for (&c, &f) in tail.iter().zip(&fs[1..]) {
                 if c == '\u{0130}' || c == '\u{1e9e}' {
                     out.push(c);
                 } else {
-                    out.extend_from_slice(f.low());
+                    push_low(source, f, c, out);
                 }
             }
             return;
@@ -189,13 +228,9 @@ fn mark_case(fs: &[CharFacts], span: &[char], allcaps_min: Option<usize>, head_m
         out.extend_from_slice(span);
         return;
     }
-    let mut unlowerable = false;
     let mut has_cased = false;
     let mut all_upper = true;
-    for (&c, f) in span.iter().zip(fs) {
-        if f.lm() && !f.lower() && (!f.upper() || f.low() == [c]) {
-            unlowerable = true;
-        }
+    for &f in fs {
         if f.upper() {
             has_cased = true;
         } else if f.lower() {
@@ -203,28 +238,38 @@ fn mark_case(fs: &[CharFacts], span: &[char], allcaps_min: Option<usize>, head_m
             all_upper = false;
         }
     }
-    let span_is_upper = has_cased && all_upper;
     if let Some(min) = allcaps_min {
-        if span_is_upper && span.len() >= min && !unlowerable {
-            out.push(CAPS);
-            for f in fs {
-                for &lc in f.low() {
-                    out.push(if lc == '\u{03c2}' { '\u{03c3}' } else { lc });
+        if has_cased && all_upper && span.len() >= min {
+            let unlowerable = span
+                .iter()
+                .zip(fs)
+                .any(|(&c, &f)| f.lm() && !f.lower() && (!f.upper() || low_is_self(source, f, c)));
+            if !unlowerable {
+                out.push(CAPS);
+                for (&c, &f) in span.iter().zip(fs) {
+                    if f.lowself() {
+                        out.push(if c == '\u{03c2}' { '\u{03c3}' } else { c });
+                    } else {
+                        let (low, n) = source.lowercase(c);
+                        for &lc in &low[..n as usize] {
+                            out.push(if lc == '\u{03c2}' { '\u{03c3}' } else { lc });
+                        }
+                    }
                 }
+                return;
+            }
+        }
+    }
+    if fs[0].upper() && !fs[1..].iter().any(|f| f.upper()) {
+        let (low0, n0) = lowercase_of(source, fs[0], span[0]);
+        if !(n0 == 1 && low0[0] == span[0]) {
+            out.push(SHIFT);
+            out.extend_from_slice(&low0[..n0 as usize]);
+            for (&c, &f) in span[1..].iter().zip(&fs[1..]) {
+                push_low(source, f, c, out);
             }
             return;
         }
-    }
-    if fs[0].low() == [span[0]] {
-        out.extend_from_slice(span);
-        return;
-    }
-    if fs[0].upper() && !fs[1..].iter().any(|f| f.upper()) {
-        out.push(SHIFT);
-        for f in fs {
-            out.extend_from_slice(f.low());
-        }
-        return;
     }
     out.extend_from_slice(span);
 }
@@ -252,7 +297,7 @@ pub fn stream_norm<F: FactSource + ?Sized>(
         fs.clear();
         fs.reserve(norm.len());
         for &c in norm {
-            fs.push(source.facts(c)?);
+            fs.push(Facts(source.word(c)?));
         }
         let fs = &fs[..];
         split_runs(fs, runs);
@@ -276,7 +321,7 @@ pub fn stream_norm<F: FactSource + ?Sized>(
             let body = &norm[r.start..r.end];
             if r.cls == WORDY {
                 let fused = i > 0 && runs[i - 1].cls == STRAY;
-                mark_case(&fs[r.start..r.end], body, meta.allcaps_min, fused, case_buf);
+                mark_case(source, &fs[r.start..r.end], body, meta.allcaps_min, fused, case_buf);
                 let mut k = 0usize;
                 while k < case_buf.len() && (case_buf[k] == SHIFT || case_buf[k] == CAPS) {
                     out.push(case_buf[k]);

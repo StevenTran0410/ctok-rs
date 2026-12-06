@@ -57,28 +57,26 @@ fn dp_tile(text: &[char], model: &Model, unit: &dyn Fn(char) -> u32) -> (u32, us
 
         for end in (1..=n).rev() {
             let start = end - 1;
-            let node = trie.get(0, text[start]);
-            let step_cost = if node.is_some_and(|x| trie.is_term(x)) {
-                1
-            } else {
-                unit(text[start])
-            };
+            let packed = trie.get(0, text[start]);
+            let step_cost = if (packed & 1) != 0 { 1 } else { unit(text[start]) };
             let cand = best[end] + step_cost;
             if cand < best[start] || digit_tie(best, following, start, cand) {
                 best[start] = cand;
                 following[start] = end as u32;
             }
-            let Some(mut node) = node else {
+            let mut node = packed >> 1;
+            if node == 0 {
                 continue;
-            };
+            }
             let mut s = start;
             while s > 0 {
                 s -= 1;
-                match trie.get(node, text[s]) {
-                    None => break,
-                    Some(nx) => node = nx,
+                let packed = trie.get(node, text[s]);
+                node = packed >> 1;
+                if node == 0 {
+                    break;
                 }
-                if trie.is_term(node) {
+                if (packed & 1) != 0 {
                     let cand = best[end] + 1;
                     // Endpoints decrease: prefer the longer tile except within an ASCII digit run.
                     if cand < best[s] || digit_tie(best, following, s, cand) {

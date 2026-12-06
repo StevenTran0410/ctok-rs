@@ -101,15 +101,83 @@ impl CharFacts {
     }
 }
 
+/// Packed 16-bit per-character facts matching the Unicode table's stage-2 word layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Facts(pub u16);
+
+impl Facts {
+    #[inline]
+    pub fn pack(cls: u8, hk: u8, flags: u8) -> Self {
+        Self((cls as u16 & 7) | ((hk as u16 & 3) << 3) | ((flags as u16) << 5))
+    }
+    #[inline]
+    pub fn cls(self) -> u8 {
+        (self.0 & 7) as u8
+    }
+    #[inline]
+    pub fn hk(self) -> u8 {
+        ((self.0 >> 3) & 3) as u8
+    }
+    #[inline]
+    pub fn flags(self) -> u8 {
+        ((self.0 >> 5) & 0xFF) as u8
+    }
+    #[inline]
+    pub fn stray(self) -> bool {
+        self.0 & ((F_STRAY as u16) << 5) != 0
+    }
+    #[inline]
+    pub fn sel(self) -> bool {
+        self.0 & ((F_SEL as u16) << 5) != 0
+    }
+    #[inline]
+    pub fn mlp(self) -> bool {
+        self.0 & ((F_MLP as u16) << 5) != 0
+    }
+    #[inline]
+    pub fn dborder(self) -> bool {
+        self.0 & ((F_DBORDER as u16) << 5) != 0
+    }
+    #[inline]
+    pub fn upper(self) -> bool {
+        self.0 & ((F_UPPER as u16) << 5) != 0
+    }
+    #[inline]
+    pub fn lower(self) -> bool {
+        self.0 & ((F_LOWER as u16) << 5) != 0
+    }
+    #[inline]
+    pub fn lm(self) -> bool {
+        self.0 & ((F_LM as u16) << 5) != 0
+    }
+    #[inline]
+    pub fn lowself(self) -> bool {
+        self.0 & ((F_LOWSELF as u16) << 5) != 0
+    }
+}
+
 /// A source of per-character facts. The embedded Unicode tables implement it for every character;
 /// a map implements it for the characters it holds (used by the golden-data tests).
 pub trait FactSource {
     fn facts(&self, c: char) -> Option<CharFacts>;
+    fn word(&self, c: char) -> Option<u16>;
+    fn lowercase(&self, c: char) -> ([char; 3], u8);
 }
 
 impl FactSource for FxHashMap<char, CharFacts> {
     fn facts(&self, c: char) -> Option<CharFacts> {
         self.get(&c).copied()
+    }
+    fn word(&self, c: char) -> Option<u16> {
+        let cf = self.get(&c)?;
+        let lowself = if cf.low_n == 1 && cf.low[0] == c { F_LOWSELF } else { 0 };
+        let flags = (cf.flags & !F_LOWSELF) | lowself;
+        Some(Facts::pack(cf.cls, cf.hk, flags).0)
+    }
+    fn lowercase(&self, c: char) -> ([char; 3], u8) {
+        self.get(&c)
+            .map(|cf| (cf.low, cf.low_n))
+            .unwrap_or(([c, '\0', '\0'], 1))
     }
 }
 
@@ -124,13 +192,12 @@ pub struct Meta {
 }
 
 /// Reverse trie: pieces are inserted backwards. Node 0 is the root.
-/// Open-addressed flat table avoids per-entry hash-map overhead during DP lookups.
+/// Single packed-u64 open-addressed table: (parent << 43) | (codepoint << 22) | (child << 1) | term.
 pub struct Trie {
-    keys: Vec<u64>,
-    vals: Vec<u32>,
+    slots: Vec<u64>,
     mask: usize,
     used: usize,
-    term: Vec<bool>,
+    nodes: u32,
 }
 
 impl Default for Trie {
@@ -140,16 +207,18 @@ impl Default for Trie {
 }
 
 impl Trie {
-    // Valid keys pack a u32 node id in bits 21..53 and a Unicode scalar in bits 0..21, so u64::MAX never collides.
+    // Valid codepoints are < 0x110000 (< 2^21), so bits 22..43 are never all 1s and u64::MAX is safe as EMPTY.
     const EMPTY: u64 = u64::MAX;
+    const MAX_NODES: u32 = 1 << 21;
+    const NODE_MASK: u64 = (1 << 21) - 1;
+    const CHILD_MASK: u64 = (1 << 22) - 1;
 
     pub fn new() -> Trie {
         Trie {
-            keys: vec![Self::EMPTY; 1024],
-            vals: vec![0; 1024],
+            slots: vec![Self::EMPTY; 1024],
             mask: 1023,
             used: 0,
-            term: vec![false],
+            nodes: 1,
         }
     }
 
@@ -160,39 +229,40 @@ impl Trie {
 
     fn grow(&mut self) {
         let cap = (self.mask + 1) * 2;
-        let ok = std::mem::replace(&mut self.keys, vec![Self::EMPTY; cap]);
-        let ov = std::mem::replace(&mut self.vals, vec![0; cap]);
+        let old = std::mem::replace(&mut self.slots, vec![Self::EMPTY; cap]);
         self.mask = cap - 1;
-        for (j, &k) in ok.iter().enumerate() {
-            if k == Self::EMPTY {
+        for slot in old {
+            if slot == Self::EMPTY {
                 continue;
             }
-            let mut i = Self::hash(k) & self.mask;
-            while self.keys[i] != Self::EMPTY {
+            let mut i = Self::hash(slot >> 22) & self.mask;
+            while self.slots[i] != Self::EMPTY {
                 i = (i + 1) & self.mask;
             }
-            self.keys[i] = k;
-            self.vals[i] = ov[j];
+            self.slots[i] = slot;
         }
     }
 
-    fn child_or_insert(&mut self, node: u32, c: char) -> u32 {
+    fn child_or_insert(&mut self, node: u32, c: char, is_term: bool) -> u32 {
         let k = ((node as u64) << 21) | (c as u64);
         let mut i = Self::hash(k) & self.mask;
         loop {
-            let kk = self.keys[i];
-            if kk == k {
-                return self.vals[i];
+            let slot = self.slots[i];
+            if (slot >> 22) == k {
+                if is_term {
+                    self.slots[i] = slot | 1;
+                }
+                return ((slot >> 1) & Self::NODE_MASK) as u32;
             }
-            if kk == Self::EMPTY {
+            if slot == Self::EMPTY {
                 break;
             }
             i = (i + 1) & self.mask;
         }
-        let n = self.term.len() as u32;
-        self.term.push(false);
-        self.keys[i] = k;
-        self.vals[i] = n;
+        assert!(self.nodes + 1 < Self::MAX_NODES, "trie node count exceeds 2^21");
+        let n = self.nodes;
+        self.nodes = n + 1;
+        self.slots[i] = (k << 22) | ((n as u64) << 1) | (is_term as u64);
         self.used += 1;
         if self.used * 2 > self.mask + 1 {
             self.grow();
@@ -202,33 +272,39 @@ impl Trie {
 
     /// Inserts a piece whose characters are already reversed.
     pub fn insert_reversed<I: IntoIterator<Item = char>>(&mut self, rev: I) {
+        let mut it = rev.into_iter().peekable();
         let mut node = 0u32;
-        for c in rev {
-            node = self.child_or_insert(node, c);
+        while let Some(c) = it.next() {
+            node = self.child_or_insert(node, c, it.peek().is_none());
         }
-        self.term[node as usize] = true;
     }
     pub fn insert_piece(&mut self, piece: &str) {
         self.insert_reversed(piece.chars().rev());
     }
+    /// Looks up `(node, c)` in one probe, returning packed `(child_id << 1) | term_flag`, or `0` on miss.
     #[inline]
-    pub fn get(&self, node: u32, c: char) -> Option<u32> {
+    pub fn get(&self, node: u32, c: char) -> u32 {
         let k = ((node as u64) << 21) | (c as u64);
         let mut i = Self::hash(k) & self.mask;
         loop {
-            let kk = self.keys[i];
-            if kk == k {
-                return Some(self.vals[i]);
+            let slot = self.slots[i];
+            if (slot >> 22) == k {
+                return (slot & Self::CHILD_MASK) as u32;
             }
-            if kk == Self::EMPTY {
-                return None;
+            if slot == Self::EMPTY {
+                return 0;
             }
             i = (i + 1) & self.mask;
         }
     }
     #[inline]
-    pub fn is_term(&self, node: u32) -> bool {
-        self.term[node as usize]
+    pub fn step(&self, node: u32, c: char) -> Option<(u32, bool)> {
+        let packed = self.get(node, c);
+        if packed == 0 {
+            None
+        } else {
+            Some((packed >> 1, (packed & 1) != 0))
+        }
     }
 }
 
@@ -330,4 +406,55 @@ pub fn char_cost(model: &Model, c: char) -> u32 {
         }
     }
     (if end > 0 { 1 } else { 0 }) + (bs.len() - end) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn contains(trie: &Trie, piece: &str) -> bool {
+        let mut node = 0u32;
+        let mut term = false;
+        for c in piece.chars().rev() {
+            match trie.step(node, c) {
+                Some((next, is_term)) => {
+                    node = next;
+                    term = is_term;
+                }
+                None => return false,
+            }
+        }
+        term
+    }
+
+    #[test]
+    fn trie_packed_slots_and_grow() {
+        let mut trie = Trie::new();
+        assert_eq!(trie.get(0, 'a'), 0);
+        assert_eq!(trie.step(0, 'a'), None);
+        assert!(!contains(&trie, ""));
+
+        trie.insert_piece("abc");
+        assert!(contains(&trie, "abc"));
+        assert!(!contains(&trie, "bc"));
+        // Marking an existing child terminal after insertion.
+        trie.insert_piece("bc");
+        assert!(contains(&trie, "bc"));
+        assert!(contains(&trie, "abc"));
+
+        // Boundary codepoints and grow past initial capacity (1024).
+        trie.insert_piece("\0\u{10FFFF}");
+        assert!(contains(&trie, "\0\u{10FFFF}"));
+        for i in 0..700u32 {
+            let c = char::from_u32(0x100 + i).unwrap();
+            trie.insert_piece(&format!("p{c}"));
+        }
+        assert!(contains(&trie, "abc"));
+        assert!(contains(&trie, "bc"));
+        assert!(contains(&trie, "\0\u{10FFFF}"));
+        for i in 0..700u32 {
+            let c = char::from_u32(0x100 + i).unwrap();
+            assert!(contains(&trie, &format!("p{c}")));
+        }
+    }
 }
