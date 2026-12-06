@@ -1,5 +1,21 @@
 //! The minimum-cost tiling, the trailing-newline frame tail and the per-text count.
 use crate::types::*;
+use std::cell::RefCell;
+
+// Cap retained TLS scratch at 64K elements (~0.75 MiB/thread across CHARS + DP_BUFS) so huge texts release memory.
+const SCRATCH_CAP: usize = 1 << 16;
+
+fn trim_vec<T>(v: &mut Vec<T>) {
+    v.clear();
+    if v.capacity() > SCRATCH_CAP {
+        *v = Vec::new();
+    }
+}
+
+thread_local! {
+    static DP_BUFS: RefCell<(Vec<u32>, Vec<u32>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+    static CHARS: RefCell<Vec<char>> = const { RefCell::new(Vec::new()) };
+}
 
 fn is_ascii_digit_run(s: &[char]) -> bool {
     !s.is_empty() && s.iter().all(|c| c.is_ascii_digit())
@@ -10,61 +26,77 @@ fn dp_tile(text: &[char], model: &Model, unit: &dyn Fn(char) -> u32) -> (u32, us
     if n == 0 {
         return (0, 0);
     }
+    assert!(n <= u32::MAX as usize, "text too long for u32 DP indices");
     const INF: u32 = u32::MAX / 2;
-    let mut best = vec![INF; n + 1];
-    best[n] = 0;
-    let mut following = vec![0usize; n + 1];
-    let trie = &model.trie;
-
-    let digit_tie = |best: &[u32], following: &[usize], start: usize, cand: u32| -> bool {
-        if cand != best[start] {
-            return false;
+    struct DpGuard<'a>(&'a mut (Vec<u32>, Vec<u32>));
+    impl Drop for DpGuard<'_> {
+        fn drop(&mut self) {
+            trim_vec(&mut self.0 .0);
+            trim_vec(&mut self.0 .1);
         }
-        let end = following[start];
-        end > start && is_ascii_digit_run(&text[start..end])
-    };
+    }
+    DP_BUFS.with(|bufs| {
+        let mut bufs = bufs.borrow_mut();
+        let guard = DpGuard(&mut bufs);
+        let (ref mut best, ref mut following) = *guard.0;
+        best.clear();
+        best.resize(n + 1, INF);
+        best[n] = 0;
+        // Storing u32 indices cuts DP following-array memory in half on 64-bit targets.
+        following.clear();
+        following.resize(n + 1, 0);
+        let trie = &model.trie;
 
-    for end in (1..=n).rev() {
-        let start = end - 1;
-        let node = trie.get(0, text[start]);
-        let step_cost = if node.is_some_and(|x| trie.is_term(x)) {
-            1
-        } else {
-            unit(text[start])
-        };
-        let cand = best[end] + step_cost;
-        if cand < best[start] || digit_tie(&best, &following, start, cand) {
-            best[start] = cand;
-            following[start] = end;
-        }
-        let Some(mut node) = node else {
-            continue;
-        };
-        let mut s = start;
-        while s > 0 {
-            s -= 1;
-            match trie.get(node, text[s]) {
-                None => break,
-                Some(nx) => node = nx,
+        let digit_tie = |best: &[u32], following: &[u32], start: usize, cand: u32| -> bool {
+            if cand != best[start] {
+                return false;
             }
-            if trie.is_term(node) {
-                let cand = best[end] + 1;
-                // Endpoints decrease: prefer the longer tile except within an ASCII digit run.
-                if cand < best[s] || digit_tie(&best, &following, s, cand) {
-                    best[s] = cand;
-                    following[s] = end;
+            let end = following[start] as usize;
+            end > start && is_ascii_digit_run(&text[start..end])
+        };
+
+        for end in (1..=n).rev() {
+            let start = end - 1;
+            let node = trie.get(0, text[start]);
+            let step_cost = if node.is_some_and(|x| trie.is_term(x)) {
+                1
+            } else {
+                unit(text[start])
+            };
+            let cand = best[end] + step_cost;
+            if cand < best[start] || digit_tie(best, following, start, cand) {
+                best[start] = cand;
+                following[start] = end as u32;
+            }
+            let Some(mut node) = node else {
+                continue;
+            };
+            let mut s = start;
+            while s > 0 {
+                s -= 1;
+                match trie.get(node, text[s]) {
+                    None => break,
+                    Some(nx) => node = nx,
+                }
+                if trie.is_term(node) {
+                    let cand = best[end] + 1;
+                    // Endpoints decrease: prefer the longer tile except within an ASCII digit run.
+                    if cand < best[s] || digit_tie(best, following, s, cand) {
+                        best[s] = cand;
+                        following[s] = end as u32;
+                    }
                 }
             }
         }
-    }
 
-    let mut spans = 0usize;
-    let mut start = 0usize;
-    while start < n {
-        start = following[start];
-        spans += 1;
-    }
-    (best[0], spans)
+        let mut spans = 0usize;
+        let mut start = 0usize;
+        while start < n {
+            start = following[start] as usize;
+            spans += 1;
+        }
+        (best[0], spans)
+    })
 }
 
 /// The minimum tile count of `text` over the model's trie plus `unit(c)` for a character that is no piece.
@@ -90,9 +122,25 @@ pub fn frame_tail(model: &Model, n: usize) -> usize {
 /// The count of a PREPARED text without the message overhead: tile cost + frame tail.
 /// `None` when a character has no facts in `source`.
 pub fn count_text<F: FactSource + ?Sized>(model: &Model, source: &F, norm: &str, raw_head_space: bool) -> Option<u32> {
-    let chars: Vec<char> = norm.chars().collect();
-    let n_tail = chars.iter().rev().take_while(|&&c| c == '\n').count();
-    let s = crate::stream::stream_norm(&model.meta, source, &chars, raw_head_space)?;
+    struct CharsGuard<'a>(&'a mut Vec<char>);
+    impl Drop for CharsGuard<'_> {
+        fn drop(&mut self) {
+            trim_vec(self.0);
+        }
+    }
+    let (n_tail, s) = CHARS.with(|chars| {
+        let mut chars = chars.borrow_mut();
+        let guard = CharsGuard(&mut chars);
+        guard.0.clear();
+        // Reserve exact length for small or ASCII texts; avoid 3-4x over-allocation on huge multi-byte UTF-8.
+        if norm.len() <= SCRATCH_CAP || norm.is_ascii() {
+            guard.0.reserve(norm.len());
+        }
+        guard.0.extend(norm.chars());
+        let n_tail = guard.0.iter().rev().take_while(|&&c| c == '\n').count();
+        let s = crate::stream::stream_norm(&model.meta, source, guard.0, raw_head_space)?;
+        Some((n_tail, s))
+    })?;
     let tail = frame_tail(model, n_tail) as u32;
     if s.is_empty() {
         return Some(tail);
@@ -123,7 +171,7 @@ mod tests {
         for p in pieces {
             trie.insert_piece(p);
         }
-        Model::new("test", dummy_meta(), trie, FxHashSet::default(), FxHashSet::default())
+        Model::new("test", dummy_meta(), trie, CharSet::new(), FxHashSet::default())
     }
 
     #[derive(Deserialize)]
@@ -166,10 +214,10 @@ mod tests {
         for p in ["\n", "\n\n", "\n\n\n\n"] {
             trie.insert_piece(p);
         }
-        let mut unit_pieces = FxHashSet::default();
+        let mut unit_pieces = CharSet::new();
         unit_pieces.insert('a');
         let mut byte_tokens = FxHashSet::default();
-        byte_tokens.insert(vec![0xF0, 0x9F]); // 2-byte prefix of the 4-byte U+1F600
+        byte_tokens.insert(byte_token_key(&[0xF0, 0x9F])); // 2-byte prefix of the 4-byte U+1F600
 
         let m = Model::new("test", dummy_meta(), trie, unit_pieces, byte_tokens);
         assert_eq!(frame_tail(&m, 0), 0);
@@ -203,7 +251,7 @@ mod tests {
                         assert!(cs.next().is_none());
                         unit_map.insert(ch, v);
                     }
-                    let model = Model::new("golden", dummy_meta(), trie, FxHashSet::default(), FxHashSet::default());
+                    let model = Model::new("golden", dummy_meta(), trie, CharSet::new(), FxHashSet::default());
                     vocabs.insert(id, (model, unit_map));
                 }
                 GoldenRow::Dp { v, t, c, s } => {
@@ -279,7 +327,7 @@ mod tests {
                 ..dummy_meta()
             },
             Trie::new(),
-            FxHashSet::default(),
+            CharSet::new(),
             FxHashSet::default(),
         );
         m_nobow.trie.insert_piece("\n");
@@ -301,7 +349,10 @@ mod tests {
         ] {
             trie.insert_piece(p);
         }
-        let unit_pieces: FxHashSet<char> = alphabet.iter().copied().collect();
+        let mut unit_pieces = CharSet::new();
+        for &c in &alphabet {
+            unit_pieces.insert(c);
+        }
         let model = Model::new("stress", dummy_meta(), trie, unit_pieces, FxHashSet::default());
 
         let n = 2_000_000usize;
@@ -327,5 +378,31 @@ mod tests {
             "release-mode 2M-char stress took {:.3}s",
             elapsed.as_secs_f64()
         );
+    }
+
+    #[test]
+    fn tls_scratch_retention_cap() {
+        let m = model_from_pieces(&["ab", "a", "b", "\n"]);
+        let tables = crate::unicode::tables();
+        let small = "ab ".repeat(100);
+        assert!(count_text(&m, tables, &small, false).is_some());
+        CHARS.with(|c| {
+            let cap = c.borrow().capacity();
+            assert!(cap >= small.len() && cap <= SCRATCH_CAP);
+        });
+        DP_BUFS.with(|b| {
+            let b = b.borrow();
+            assert!(b.0.capacity() > 0 && b.0.capacity() <= SCRATCH_CAP);
+            assert!(b.1.capacity() > 0 && b.1.capacity() <= SCRATCH_CAP);
+        });
+
+        let huge = "ab".repeat(SCRATCH_CAP);
+        assert!(count_text(&m, tables, &huge, false).is_some());
+        CHARS.with(|c| assert_eq!(c.borrow().capacity(), 0));
+        DP_BUFS.with(|b| {
+            let b = b.borrow();
+            assert_eq!(b.0.capacity(), 0);
+            assert_eq!(b.1.capacity(), 0);
+        });
     }
 }

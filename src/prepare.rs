@@ -107,35 +107,65 @@ fn split_turns(s: &str) -> Vec<Part<'_>> {
 /// NUL and the space-like characters folded to a space, the Thai SARA AM composition and, when asked,
 /// the four curly quotes folded to ASCII.
 pub fn normalize_into(tables: &Tables, text: &str, fold_quotes: bool, escape_markers: bool, out: &mut String) {
+    // Single pass directly into `out` avoids intermediate whole-text String allocations.
     let nfc = tables.nfc(text);
-    let mut stripped = String::with_capacity(nfc.len());
-    for c in nfc.chars() {
-        match c {
-            '\u{01}'..='\u{08}' | '\u{0B}'..='\u{1F}' | '\u{7F}' | '\u{80}'..='\u{9F}' => {}
-            '\0' => stripped.push(' '),
-            _ => stripped.push(c),
+    out.reserve(nfc.len());
+
+    let mut pending_0e4d = false;
+    let emit_final = |out: &mut String, c: char| match c {
+        '\u{E000}'..='\u{F8FF}' => {}
+        '\u{2018}' | '\u{2019}' if fold_quotes => out.push('\''),
+        '\u{201C}' | '\u{201D}' if fold_quotes => out.push('"'),
+        '\u{00A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' => {
+            out.push(' ')
         }
-    }
-    let composed;
-    let stripped = if stripped.contains('\u{0E4D}') {
-        composed = stripped.replace("\u{0E4D}\u{0E32}", "\u{0E33}");
-        &composed
-    } else {
-        &stripped
+        '\u{FDD0}'..='\u{FDD6}' if escape_markers => out.push(char::from_u32(0xE000 + (c as u32 - 0xFDD0)).unwrap()),
+        _ => out.push(c),
     };
-    for c in stripped.chars() {
-        match c {
-            '\u{E000}'..='\u{F8FF}' => {}
-            '\u{2018}' | '\u{2019}' if fold_quotes => out.push('\''),
-            '\u{201C}' | '\u{201D}' if fold_quotes => out.push('"'),
-            '\u{00A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' => {
-                out.push(' ')
+
+    let bytes = nfc.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b0 = bytes[i];
+        if b0 < 0x80 {
+            i += 1;
+            if matches!(b0, 0x01..=0x08 | 0x0B..=0x1F | 0x7F) {
+                continue;
             }
-            '\u{FDD0}'..='\u{FDD6}' if escape_markers => {
-                out.push(char::from_u32(0xE000 + (c as u32 - 0xFDD0)).unwrap())
+            if pending_0e4d {
+                out.push('\u{0E4D}');
+                pending_0e4d = false;
             }
-            _ => out.push(c),
+            out.push(if b0 == 0 { ' ' } else { b0 as char });
+            continue;
         }
+
+        let mut chars = nfc[i..].chars();
+        let mut c = chars.next().unwrap();
+        i = bytes.len() - chars.as_str().len();
+        if matches!(c, '\u{80}'..='\u{9F}') {
+            continue;
+        }
+        if pending_0e4d {
+            if c == '\u{0E32}' {
+                pending_0e4d = false;
+                c = '\u{0E33}';
+            } else if c == '\u{0E4D}' {
+                out.push('\u{0E4D}');
+                continue;
+            } else {
+                out.push('\u{0E4D}');
+                pending_0e4d = false;
+            }
+        } else if c == '\u{0E4D}' {
+            pending_0e4d = true;
+            continue;
+        }
+        emit_final(out, c);
+    }
+
+    if pending_0e4d {
+        out.push('\u{0E4D}');
     }
 }
 

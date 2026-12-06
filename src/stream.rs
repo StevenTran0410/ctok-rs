@@ -1,5 +1,31 @@
 //! The marked stream: runs, case marking, boundary markers and the seam rewrite.
 use crate::types::*;
+use std::cell::RefCell;
+
+// Cap retained TLS scratch at 64K elements (~2.75 MiB max per thread) so huge texts do not pin memory.
+const SCRATCH_CAP: usize = 1 << 16;
+
+fn trim_vec<T>(v: &mut Vec<T>) {
+    v.clear();
+    if v.capacity() > SCRATCH_CAP {
+        *v = Vec::new();
+    }
+}
+
+struct StreamBufsGuard<'a>(&'a mut (Vec<CharFacts>, Vec<Run>, Vec<char>));
+
+thread_local! {
+    static STREAM_BUFS: RefCell<(Vec<CharFacts>, Vec<Run>, Vec<char>)> =
+        const { RefCell::new((Vec::new(), Vec::new(), Vec::new())) };
+}
+
+impl Drop for StreamBufsGuard<'_> {
+    fn drop(&mut self) {
+        trim_vec(&mut self.0 .0);
+        trim_vec(&mut self.0 .1);
+        trim_vec(&mut self.0 .2);
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Run {
@@ -42,11 +68,11 @@ fn push_run(fs: &[CharFacts], runs: &mut Vec<Run>, mut cls: u8, start: usize, en
     });
 }
 
-fn split_runs(fs: &[CharFacts]) -> Vec<Run> {
+fn split_runs(fs: &[CharFacts], runs: &mut Vec<Run>) {
+    runs.clear();
     if fs.is_empty() {
-        return Vec::new();
+        return;
     }
-    let mut runs = Vec::new();
     let f0 = &fs[0];
     let mut cur_cls = if f0.cls == WORDY && f0.stray() { STRAY } else { f0.cls };
     let mut cur_start = 0usize;
@@ -56,17 +82,16 @@ fn split_runs(fs: &[CharFacts]) -> Vec<Run> {
         if (cur_cls == STRAY && c == WORDY && f.stray()) || c == cur_cls {
             continue;
         } else if c == WORDY && f.stray() && cur_cls != WORDY {
-            push_run(fs, &mut runs, cur_cls, cur_start, idx);
+            push_run(fs, runs, cur_cls, cur_start, idx);
             cur_start = idx;
             cur_cls = STRAY;
         } else {
-            push_run(fs, &mut runs, cur_cls, cur_start, idx);
+            push_run(fs, runs, cur_cls, cur_start, idx);
             cur_start = idx;
             cur_cls = c;
         }
     }
-    push_run(fs, &mut runs, cur_cls, cur_start, fs.len());
-    runs
+    push_run(fs, runs, cur_cls, cur_start, fs.len());
 }
 
 #[inline]
@@ -220,102 +245,107 @@ pub fn stream_norm<F: FactSource + ?Sized>(
     if meta.frame_bow && raw_head_space && norm.first() == Some(&' ') && norm.get(1) != Some(&' ') {
         norm = &norm[1..];
     }
-    let mut fs: Vec<CharFacts> = Vec::with_capacity(norm.len());
-    for &c in norm {
-        fs.push(source.facts(c)?);
-    }
-    let fs = &fs[..];
-    let runs = split_runs(fs);
-    if runs.is_empty() {
-        return Some(if meta.frame_bow { vec![BOW] } else { Vec::new() });
-    }
-    let first = runs[0];
-    let head_quote = opens_word(norm, &runs, 0);
-    let has_own_bow = !head_quote
-        && (matches!(first.cls, WORDY | PUNCT | STRAY)
-            || hard_bow(fs, first)
-            || (first.cls == SPACE && norm[first.start] == ' '));
-
-    let mut out = Vec::with_capacity(norm.len() + norm.len() / 2 + 2);
-    if !has_own_bow && meta.frame_bow {
-        out.push(if head_quote { ' ' } else { BOW });
-    }
-
-    let n_runs = runs.len();
-    let mut case_buf = Vec::new();
-    for (i, &r) in runs.iter().enumerate() {
-        let body = &norm[r.start..r.end];
-        if r.cls == WORDY {
-            let fused = i > 0 && runs[i - 1].cls == STRAY;
-            mark_case(&fs[r.start..r.end], body, meta.allcaps_min, fused, &mut case_buf);
-            let mut k = 0usize;
-            while k < case_buf.len() && (case_buf[k] == SHIFT || case_buf[k] == CAPS) {
-                out.push(case_buf[k]);
-                k += 1;
-            }
-            if !(fused || contraction_seam(fs, norm, &runs, i)) {
-                out.push(BOW);
-            }
-            out.extend_from_slice(&case_buf[k..]);
-            out.push(EOW);
-        } else if r.cls == STRAY {
-            let letter_follows = i + 1 < n_runs && runs[i + 1].cls == WORDY;
-            out.push(BOW);
-            out.extend_from_slice(body);
-            if !letter_follows {
-                out.push(EOW);
-            }
-        } else if r.cls == PUNCT || hard_bow(fs, r) || hard_eow(fs, r) {
-            let takes_bow = borders_space(meta, norm, &runs, i, false)
-                && !opens_word(norm, &runs, i)
-                && (r.cls == PUNCT || hard_bow(fs, r));
-            let takes_eow = borders_space(meta, norm, &runs, i, true) && (r.cls == PUNCT || hard_eow(fs, r));
-            if takes_bow {
-                out.push(BOW);
-            }
-            out.extend_from_slice(body);
-            if r.colon {
-                out.push(':');
-            }
-            if takes_eow {
-                out.push(EOW);
-            }
-        } else {
-            out.extend_from_slice(body);
-            if r.colon {
-                out.push(':');
-            }
+    STREAM_BUFS.with(|bufs| {
+        let mut bufs = bufs.borrow_mut();
+        let guard = StreamBufsGuard(&mut bufs);
+        let (ref mut fs, ref mut runs, ref mut case_buf) = *guard.0;
+        fs.clear();
+        fs.reserve(norm.len());
+        for &c in norm {
+            fs.push(source.facts(c)?);
         }
-    }
+        let fs = &fs[..];
+        split_runs(fs, runs);
+        if runs.is_empty() {
+            return Some(if meta.frame_bow { vec![BOW] } else { Vec::new() });
+        }
+        let first = runs[0];
+        let head_quote = opens_word(norm, runs, 0);
+        let has_own_bow = !head_quote
+            && (matches!(first.cls, WORDY | PUNCT | STRAY)
+                || hard_bow(fs, first)
+                || (first.cls == SPACE && norm[first.start] == ' '));
 
-    // Seam rewrite: `(.)EOW" "([SHIFT|CAPS]*)BOW` -> `\1 EOW \2 BOW` (`.` excludes `\n`, left to right, non-overlapping).
-    let n = out.len();
-    let mut read = 0usize;
-    let mut write = 0usize;
-    while read < n {
-        if read + 3 < n && out[read] != '\n' && out[read + 1] == EOW && out[read + 2] == ' ' {
-            let mut k = read + 3;
-            while k < n && (out[k] == SHIFT || out[k] == CAPS) {
-                k += 1;
-            }
-            if k < n && out[k] == BOW {
-                out[write] = out[read];
-                out[write + 1] = EOW;
-                write += 2;
-                for idx in (read + 3)..=k {
-                    out[write] = out[idx];
-                    write += 1;
+        let mut out = Vec::with_capacity(norm.len() + norm.len() / 2 + 2);
+        if !has_own_bow && meta.frame_bow {
+            out.push(if head_quote { ' ' } else { BOW });
+        }
+
+        let n_runs = runs.len();
+        for (i, &r) in runs.iter().enumerate() {
+            let body = &norm[r.start..r.end];
+            if r.cls == WORDY {
+                let fused = i > 0 && runs[i - 1].cls == STRAY;
+                mark_case(&fs[r.start..r.end], body, meta.allcaps_min, fused, case_buf);
+                let mut k = 0usize;
+                while k < case_buf.len() && (case_buf[k] == SHIFT || case_buf[k] == CAPS) {
+                    out.push(case_buf[k]);
+                    k += 1;
                 }
-                read = k + 1;
-                continue;
+                if !(fused || contraction_seam(fs, norm, runs, i)) {
+                    out.push(BOW);
+                }
+                out.extend_from_slice(&case_buf[k..]);
+                out.push(EOW);
+            } else if r.cls == STRAY {
+                let letter_follows = i + 1 < n_runs && runs[i + 1].cls == WORDY;
+                out.push(BOW);
+                out.extend_from_slice(body);
+                if !letter_follows {
+                    out.push(EOW);
+                }
+            } else if r.cls == PUNCT || hard_bow(fs, r) || hard_eow(fs, r) {
+                let takes_bow = borders_space(meta, norm, runs, i, false)
+                    && !opens_word(norm, runs, i)
+                    && (r.cls == PUNCT || hard_bow(fs, r));
+                let takes_eow = borders_space(meta, norm, runs, i, true) && (r.cls == PUNCT || hard_eow(fs, r));
+                if takes_bow {
+                    out.push(BOW);
+                }
+                out.extend_from_slice(body);
+                if r.colon {
+                    out.push(':');
+                }
+                if takes_eow {
+                    out.push(EOW);
+                }
+            } else {
+                out.extend_from_slice(body);
+                if r.colon {
+                    out.push(':');
+                }
             }
         }
-        out[write] = out[read];
-        write += 1;
-        read += 1;
-    }
-    out.truncate(write);
-    Some(out)
+
+        // Seam rewrite: `(.)EOW" "([SHIFT|CAPS]*)BOW` -> `\1 EOW \2 BOW` (`.` excludes `\n`, left to right, non-overlapping).
+        let n = out.len();
+        let mut read = 0usize;
+        let mut write = 0usize;
+        while read < n {
+            if read + 3 < n && out[read] != '\n' && out[read + 1] == EOW && out[read + 2] == ' ' {
+                let mut k = read + 3;
+                while k < n && (out[k] == SHIFT || out[k] == CAPS) {
+                    k += 1;
+                }
+                if k < n && out[k] == BOW {
+                    out[write] = out[read];
+                    out[write + 1] = EOW;
+                    write += 2;
+                    for idx in (read + 3)..=k {
+                        out[write] = out[idx];
+                        write += 1;
+                    }
+                    read = k + 1;
+                    continue;
+                }
+            }
+            out[write] = out[read];
+            write += 1;
+            read += 1;
+        }
+        out.truncate(write);
+        Some(out)
+    })
 }
 
 #[cfg(test)]
@@ -525,5 +555,29 @@ mod tests {
         partial.remove(&'\n');
         // a trailing newline is stripped before facts are needed
         assert!(stream_norm(&v3, &partial, &['a', '\n'], false).is_some());
+    }
+
+    #[test]
+    fn tls_stream_scratch_retention_cap() {
+        let tables = crate::unicode::tables();
+        let v3 = meta_for("v3");
+        let small: Vec<char> = "hello world ".repeat(10).chars().collect();
+        assert!(stream_norm(&v3, tables, &small, false).is_some());
+        STREAM_BUFS.with(|bufs| {
+            let b = bufs.borrow();
+            assert!(b.0.capacity() >= small.len() && b.0.capacity() <= SCRATCH_CAP);
+            assert!(b.1.capacity() > 0 && b.1.capacity() <= SCRATCH_CAP);
+            assert!(b.2.capacity() > 0 && b.2.capacity() <= SCRATCH_CAP);
+        });
+
+        let huge: Vec<char> = "a ".repeat(SCRATCH_CAP).chars().collect();
+        assert!(huge.len() > SCRATCH_CAP);
+        assert!(stream_norm(&v3, tables, &huge, false).is_some());
+        STREAM_BUFS.with(|bufs| {
+            let b = bufs.borrow();
+            assert_eq!(b.0.capacity(), 0);
+            assert_eq!(b.1.capacity(), 0);
+            assert!(b.2.capacity() <= SCRATCH_CAP);
+        });
     }
 }

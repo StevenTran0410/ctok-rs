@@ -184,8 +184,8 @@ pub fn build_model(family: &str, doc: &[u8]) -> Result<Model, String> {
         .ok_or_else(|| "vocabulary JSON missing tokens.contractions".to_string())?;
 
     let mut trie = Trie::new();
-    let mut unit_pieces: FxHashSet<char> = FxHashSet::default();
-    let mut byte_tokens: FxHashSet<Vec<u8>> = FxHashSet::default();
+    let mut unit_pieces = CharSet::new();
+    let mut byte_tokens: FxHashSet<u64> = FxHashSet::default();
 
     for (group, ps) in &raw.tokens {
         if group == "bytes_fallback" {
@@ -198,7 +198,7 @@ pub fn build_model(family: &str, doc: &[u8]) -> Result<Model, String> {
                 if !is_marker_glyph(c) {
                     unit_pieces.insert(c);
                     let mut buf = [0u8; 4];
-                    byte_tokens.insert(c.encode_utf8(&mut buf).as_bytes().to_vec());
+                    byte_tokens.insert(byte_token_key(c.encode_utf8(&mut buf).as_bytes()));
                 }
             }
             trie.insert_piece(&parsed);
@@ -217,7 +217,7 @@ pub fn build_model(family: &str, doc: &[u8]) -> Result<Model, String> {
         }
         // Only canonical lowercase hex can match ByteFloor's `.hex()` lookup.
         if is_canonical_lower_hex(key) {
-            byte_tokens.insert(bs);
+            byte_tokens.insert(byte_token_key(&bs));
         }
     }
 
@@ -273,14 +273,14 @@ mod tests {
 
     fn engine_char_cost(model: &Model, ch: char) -> u32 {
         let c = unescape(ch);
-        if model.unit_pieces.contains(&c) {
+        if model.unit_pieces.contains(c) {
             return 1;
         }
         let mut buf = [0u8; 4];
         let bs = c.encode_utf8(&mut buf).as_bytes();
         let mut end = 0usize;
         for i in 1..=bs.len() {
-            if model.byte_tokens.contains(&bs[..i]) {
+            if model.byte_tokens.contains(&byte_token_key(&bs[..i])) {
                 end = i;
             }
         }
@@ -358,16 +358,16 @@ mod tests {
         assert!(m.meta.turn_markers);
 
         // unit_pieces includes 'é' from ⟨0xc3⟩⟨0xa9⟩, excludes markers and 5-char ⟨pad⟩
-        assert!(m.unit_pieces.contains(&'é'));
-        assert!(!m.unit_pieces.contains(&BOW));
-        assert!(!m.unit_pieces.contains(&EOW));
+        assert!(m.unit_pieces.contains('é'));
+        assert!(!m.unit_pieces.contains(BOW));
+        assert!(!m.unit_pieces.contains(EOW));
         assert_eq!(m.unit_pieces.len(), 1);
 
         // byte_tokens: 'é' (c3a9) + canonical lowercase "e0a4"; uppercase/spaced keys excluded
-        assert!(m.byte_tokens.contains(&vec![0xc3, 0xa9]));
-        assert!(m.byte_tokens.contains(&vec![0xe0, 0xa4]));
-        assert!(!m.byte_tokens.contains(&vec![0xe0, 0xa5]));
-        assert!(!m.byte_tokens.contains(&vec![0xc3]));
+        assert!(m.byte_tokens.contains(&byte_token_key(&[0xc3, 0xa9])));
+        assert!(m.byte_tokens.contains(&byte_token_key(&[0xe0, 0xa4])));
+        assert!(!m.byte_tokens.contains(&byte_token_key(&[0xe0, 0xa5])));
+        assert!(!m.byte_tokens.contains(&byte_token_key(&[0xc3])));
         assert_eq!(m.byte_tokens.len(), 2);
 
         // trie membership including raw contraction + EOW and literal ⟨pad⟩

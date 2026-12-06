@@ -124,33 +124,87 @@ pub struct Meta {
 }
 
 /// Reverse trie: pieces are inserted backwards. Node 0 is the root.
-#[derive(Default)]
+/// Open-addressed flat table avoids per-entry hash-map overhead during DP lookups.
 pub struct Trie {
-    child: FxHashMap<u64, u32>,
+    keys: Vec<u64>,
+    vals: Vec<u32>,
+    mask: usize,
+    used: usize,
     term: Vec<bool>,
 }
 
+impl Default for Trie {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Trie {
+    // Valid keys pack a u32 node id in bits 21..53 and a Unicode scalar in bits 0..21, so u64::MAX never collides.
+    const EMPTY: u64 = u64::MAX;
+
     pub fn new() -> Trie {
         Trie {
-            child: FxHashMap::default(),
+            keys: vec![Self::EMPTY; 1024],
+            vals: vec![0; 1024],
+            mask: 1023,
+            used: 0,
             term: vec![false],
         }
     }
+
+    #[inline]
+    fn hash(k: u64) -> usize {
+        (k.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 24) as usize
+    }
+
+    fn grow(&mut self) {
+        let cap = (self.mask + 1) * 2;
+        let ok = std::mem::replace(&mut self.keys, vec![Self::EMPTY; cap]);
+        let ov = std::mem::replace(&mut self.vals, vec![0; cap]);
+        self.mask = cap - 1;
+        for (j, &k) in ok.iter().enumerate() {
+            if k == Self::EMPTY {
+                continue;
+            }
+            let mut i = Self::hash(k) & self.mask;
+            while self.keys[i] != Self::EMPTY {
+                i = (i + 1) & self.mask;
+            }
+            self.keys[i] = k;
+            self.vals[i] = ov[j];
+        }
+    }
+
+    fn child_or_insert(&mut self, node: u32, c: char) -> u32 {
+        let k = ((node as u64) << 21) | (c as u64);
+        let mut i = Self::hash(k) & self.mask;
+        loop {
+            let kk = self.keys[i];
+            if kk == k {
+                return self.vals[i];
+            }
+            if kk == Self::EMPTY {
+                break;
+            }
+            i = (i + 1) & self.mask;
+        }
+        let n = self.term.len() as u32;
+        self.term.push(false);
+        self.keys[i] = k;
+        self.vals[i] = n;
+        self.used += 1;
+        if self.used * 2 > self.mask + 1 {
+            self.grow();
+        }
+        n
+    }
+
     /// Inserts a piece whose characters are already reversed.
     pub fn insert_reversed<I: IntoIterator<Item = char>>(&mut self, rev: I) {
         let mut node = 0u32;
         for c in rev {
-            let key = ((node as u64) << 21) | c as u64;
-            node = match self.child.get(&key) {
-                Some(&n) => n,
-                None => {
-                    let n = self.term.len() as u32;
-                    self.term.push(false);
-                    self.child.insert(key, n);
-                    n
-                }
-            };
+            node = self.child_or_insert(node, c);
         }
         self.term[node as usize] = true;
     }
@@ -159,7 +213,18 @@ impl Trie {
     }
     #[inline]
     pub fn get(&self, node: u32, c: char) -> Option<u32> {
-        self.child.get(&(((node as u64) << 21) | c as u64)).copied()
+        let k = ((node as u64) << 21) | (c as u64);
+        let mut i = Self::hash(k) & self.mask;
+        loop {
+            let kk = self.keys[i];
+            if kk == k {
+                return Some(self.vals[i]);
+            }
+            if kk == Self::EMPTY {
+                return None;
+            }
+            i = (i + 1) & self.mask;
+        }
     }
     #[inline]
     pub fn is_term(&self, node: u32) -> bool {
@@ -167,25 +232,75 @@ impl Trie {
     }
 }
 
-/// One loaded vocabulary family. `unit_pieces`: single-codepoint pieces; `byte_tokens`: byte-floor membership as raw bytes.
+/// Set of Unicode scalar values stored as a 139 KiB bitmap for O(1) char_cost lookup.
+#[derive(Clone)]
+pub struct CharSet {
+    bits: Vec<u64>,
+    count: usize,
+}
+
+impl Default for CharSet {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CharSet {
+    pub fn new() -> Self {
+        Self {
+            bits: vec![0u64; 0x110000 / 64],
+            count: 0,
+        }
+    }
+    #[inline]
+    pub fn insert(&mut self, c: char) {
+        let cp = c as usize;
+        let w = &mut self.bits[cp >> 6];
+        let m = 1u64 << (cp & 63);
+        if (*w & m) == 0 {
+            *w |= m;
+            self.count += 1;
+        }
+    }
+    #[inline]
+    pub fn contains(&self, c: char) -> bool {
+        let cp = c as usize;
+        cp < 0x110000 && ((self.bits[cp >> 6] >> (cp & 63)) & 1) != 0
+    }
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.count
+    }
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+}
+
+/// Packs up to 4 bytes into a u64 key with length in the upper 32 bits to avoid per-prefix heap Vecs.
+#[inline]
+pub fn byte_token_key(b: &[u8]) -> u64 {
+    debug_assert!(b.len() <= 4);
+    let mut lo = 0u32;
+    for &c in b {
+        lo = (lo << 8) | (c as u32);
+    }
+    ((b.len() as u64) << 32) | (lo as u64)
+}
+
+/// One loaded vocabulary family. `unit_pieces`: single-codepoint pieces; `byte_tokens`: byte-floor membership as packed u64 keys.
 pub struct Model {
     pub family: String,
     pub meta: Meta,
     pub trie: Trie,
-    pub unit_pieces: FxHashSet<char>,
-    pub byte_tokens: FxHashSet<Vec<u8>>,
+    pub unit_pieces: CharSet,
+    pub byte_tokens: FxHashSet<u64>,
     /// frame_tail cache: newline count -> tail length
     pub tails: Mutex<FxHashMap<usize, usize>>,
 }
 
 impl Model {
-    pub fn new(
-        family: &str,
-        meta: Meta,
-        trie: Trie,
-        unit_pieces: FxHashSet<char>,
-        byte_tokens: FxHashSet<Vec<u8>>,
-    ) -> Model {
+    pub fn new(family: &str, meta: Meta, trie: Trie, unit_pieces: CharSet, byte_tokens: FxHashSet<u64>) -> Model {
         Model {
             family: family.to_string(),
             meta,
@@ -203,14 +318,14 @@ pub fn char_cost(model: &Model, c: char) -> u32 {
         return 1;
     }
     let c = unescape(c);
-    if model.unit_pieces.contains(&c) {
+    if model.unit_pieces.contains(c) {
         return 1;
     }
     let mut buf = [0u8; 4];
     let bs = c.encode_utf8(&mut buf).as_bytes();
     let mut end = 0usize;
     for i in 1..=bs.len() {
-        if model.byte_tokens.contains(&bs[..i]) {
+        if model.byte_tokens.contains(&byte_token_key(&bs[..i])) {
             end = i;
         }
     }
