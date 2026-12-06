@@ -222,6 +222,10 @@ impl Trie {
         }
     }
 
+    pub fn memory_bytes(&self) -> usize {
+        self.slots.capacity() * std::mem::size_of::<u64>()
+    }
+
     #[inline]
     fn hash(k: u64) -> usize {
         (k.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 24) as usize
@@ -343,6 +347,9 @@ impl CharSet {
         let cp = c as usize;
         cp < 0x110000 && ((self.bits[cp >> 6] >> (cp & 63)) & 1) != 0
     }
+    pub fn memory_bytes(&self) -> usize {
+        self.bits.capacity() * std::mem::size_of::<u64>()
+    }
     #[inline]
     pub fn len(&self) -> usize {
         self.count
@@ -376,6 +383,15 @@ pub struct Model {
 }
 
 impl Model {
+    /// Heap bytes held by the trie, the character set, the byte-token set and the frame-tail cache.
+    pub fn memory_bytes(&self) -> usize {
+        const TAIL_ENTRY: usize = std::mem::size_of::<(usize, usize)>();
+        self.trie.memory_bytes()
+            + self.unit_pieces.memory_bytes()
+            + self.byte_tokens.capacity() * std::mem::size_of::<u64>()
+            + self.tails.lock().map_or(0, |t| t.capacity() * TAIL_ENTRY)
+    }
+
     pub fn new(family: &str, meta: Meta, trie: Trie, unit_pieces: CharSet, byte_tokens: FxHashSet<u64>) -> Model {
         Model {
             family: family.to_string(),

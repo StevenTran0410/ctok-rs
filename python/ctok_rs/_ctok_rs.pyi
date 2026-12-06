@@ -34,6 +34,18 @@ def token_counts(texts: Iterable[str], version: str = "3.0", threads: int = 1) -
     """
     ...
 
+def memory_bytes(version: str = "3.0") -> int:
+    """Return the heap bytes held by the loaded vocabulary of ``version``.
+
+    Counts the trie, the character sets and the caches; the embedded piece list and the
+    shared Unicode tables are not included. Loads the vocabulary if it is not loaded yet.
+
+    Raises:
+        TypeError: If ``version`` is not a ``str``.
+        NotImplementedError: If ``version`` does not map to a supported family.
+    """
+    ...
+
 def normalize(text: str, version: str = "3.0") -> str:
     """Apply the family's irreversible text normalization to ``text``.
 

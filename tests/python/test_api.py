@@ -190,6 +190,17 @@ def test_token_counts_threads_use_several_cores() -> None:
     assert max(ratios) > 1.3, ratios
 
 
+def test_memory_bytes() -> None:
+    v3, v47 = ctok_rs.memory_bytes("3.0"), ctok_rs.memory_bytes("4.7")
+    assert 100_000 < v47 < v3 < 64 * 1024 * 1024
+    assert ctok_rs.memory_bytes("4.8") == v47
+    assert ctok_rs.memory_bytes() == v3
+    with pytest.raises(TypeError):
+        ctok_rs.memory_bytes(3)  # type: ignore[arg-type]
+    with pytest.raises(NotImplementedError):
+        ctok_rs.memory_bytes("2.9")
+
+
 def test_package_metadata_and_provenance() -> None:
     assert ctok_rs.UPSTREAM_CTOK_VERSION == "1.4.0"
     assert isinstance(ctok_rs.__version__, str) and len(ctok_rs.__version__) > 0

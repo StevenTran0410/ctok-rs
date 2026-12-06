@@ -137,6 +137,15 @@ fn token_counts(py: Python<'_>, texts: &Bound<'_, PyAny>, version: Version, thre
         .map_err(|e| version.error(e))
 }
 
+/// Heap bytes held by the loaded vocabulary of `version` (trie, character sets, caches).
+#[pyfunction]
+#[pyo3(signature = (version = Version::default_arg()), text_signature = "(version='3.0')")]
+fn memory_bytes(py: Python<'_>, version: Version) -> PyResult<usize> {
+    let family = version.family()?;
+    py.detach(|| counter(family).map(|c| c.memory_bytes()))
+        .map_err(|e| version.error(e))
+}
+
 /// The model's irreversible text normalization (NFC plus the family's quote folding).
 #[pyfunction]
 #[pyo3(signature = (text, version = Version::default_arg()), text_signature = "(text, version='3.0')")]
@@ -161,6 +170,7 @@ fn marked_stream(py: Python<'_>, text: &Bound<'_, PyAny>, version: Version) -> P
 fn _ctok_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(token_count, m)?)?;
     m.add_function(wrap_pyfunction!(token_counts, m)?)?;
+    m.add_function(wrap_pyfunction!(memory_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(normalize, m)?)?;
     m.add_function(wrap_pyfunction!(marked_stream, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;

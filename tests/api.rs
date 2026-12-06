@@ -145,6 +145,17 @@ fn threaded_batch_equals_serial() {
 }
 
 #[test]
+fn memory_bytes_is_reported() {
+    let v3 = ctok_rs::memory_bytes("3.0").unwrap();
+    let v47 = ctok_rs::memory_bytes("4.7").unwrap();
+    assert!(v3 > 100_000 && v3 < 64 * 1024 * 1024, "{v3}");
+    assert!(v47 > 100_000 && v47 < 64 * 1024 * 1024, "{v47}");
+    assert!(v3 > v47, "the v3 vocabulary has more pieces than v4.7");
+    assert_eq!(ctok_rs::memory_bytes("4.8").unwrap(), v47);
+    assert!(ctok_rs::memory_bytes("2.9").is_err());
+}
+
+#[test]
 fn error_display_unknown_version() {
     let err = token_count("hello", "2.9").unwrap_err();
     assert_eq!(err, Error::UnknownVersion("2.9".to_string()));

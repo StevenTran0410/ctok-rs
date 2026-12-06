@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import importlib.metadata
 import json
+import math
 import os
 import platform
 import random
@@ -239,20 +241,45 @@ def collect_hardware_info() -> dict[str, Any]:
     }
 
 
+EXTRA_CORPORA = ("prose", "code", "web")
+CORPORA_DIR = REPO_ROOT / "benchmarks" / "corpora"
+DOC_TARGET_CHARS = 4000
+
+
+def load_extra_corpus(name: str) -> list[str]:
+    """Split a bundled corpus into documents of about 4,000 characters at line boundaries."""
+    text = gzip.decompress((CORPORA_DIR / f"{name}.txt.gz").read_bytes()).decode("utf-8")
+    docs: list[str] = []
+    cur: list[str] = []
+    size = 0
+    for line in text.splitlines(keepends=True):
+        cur.append(line)
+        size += len(line)
+        if size >= DOC_TARGET_CHARS:
+            docs.append("".join(cur))
+            cur, size = [], 0
+    if cur:
+        docs.append("".join(cur))
+    return docs
+
+
 def load_datasets(synthetic_chars: int, seed: int) -> list[tuple[str, list[str]]]:
-    """Load upstream corpora and build the deterministic synthetic dataset."""
+    """Load upstream corpora, the bundled prose/code/web corpora and the synthetic dataset."""
     root = ctok_fixtures.fixtures_dir()
     datasets: list[tuple[str, list[str]]] = []
     for name in ctok_fixtures.CORPORA:
         texts = [text for _, text in ctok_fixtures.load_corpus(name, root=root)]
         datasets.append((name, texts))
     datasets.append(("synthetic", [generate_synthetic_text(synthetic_chars, seed=seed)]))
+    datasets.extend((name, load_extra_corpus(name)) for name in EXTRA_CORPORA)
     return datasets
 
 
 def _load_single_dataset(name: str, synthetic_chars: int, seed: int) -> list[str]:
     if name == "synthetic":
         return [generate_synthetic_text(synthetic_chars, seed=seed)]
+    if name in EXTRA_CORPORA:
+        return load_extra_corpus(name)
     root = ctok_fixtures.fixtures_dir()
     return [text for _, text in ctok_fixtures.load_corpus(name, root=root)]
 
@@ -290,7 +317,9 @@ def _run_child_rss(lib: str, dataset: str, version: str, synthetic_chars: int, s
     else:
         raise ValueError(f"Unknown library: {lib}")
 
-    if dataset != "idle":
+    if dataset == "loaded":
+        mod.token_count("hello, world", version)
+    elif dataset != "idle":
         texts = _load_single_dataset(dataset, synthetic_chars, seed)
         if lib == "ctok_rs":
             _ = mod.token_counts(texts, version)
@@ -347,6 +376,72 @@ def measure_peak_rss_mib(
     if peak_bytes is None:
         return None
     return float(peak_bytes) / (1024**2)
+
+
+LATENCY_SIZES = (64, 1_000, 10_000)
+LATENCY_CALLS_RS = {64: 20_000, 1_000: 5_000, 10_000: 1_000}
+LATENCY_CALLS_CTOK = {64: 2_000, 1_000: 300, 10_000: 100}
+
+
+def _supports_threads() -> bool:
+    try:
+        ctok_rs.token_counts(["a"], "3.0", threads=1)
+    except TypeError:
+        return False
+    return True
+
+
+def measure_latency(count: Any, version: str, calls: dict[int, int]) -> dict[str, dict[str, float]]:
+    """Per-call latency (p50, p99 in microseconds) of count() on texts of fixed length."""
+    out: dict[str, dict[str, float]] = {}
+    for size in LATENCY_SIZES:
+        text = generate_synthetic_text(size, seed=7)
+        for _ in range(min(200, calls[size])):
+            count(text, version)
+        samples: list[int] = []
+        for _ in range(calls[size]):
+            t0 = time.perf_counter_ns()
+            count(text, version)
+            samples.append(time.perf_counter_ns() - t0)
+        samples.sort()
+        out[str(size)] = {
+            "p50_us": samples[len(samples) // 2] / 1000.0,
+            "p99_us": samples[min(len(samples) - 1, int(len(samples) * 0.99))] / 1000.0,
+        }
+    return out
+
+
+def measure_scaling(
+    datasets: list[tuple[str, list[str]]], versions: list[str], threads_list: list[int], repeat: int
+) -> list[dict[str, Any]]:
+    """Best-of-N batch throughput and CPU seconds per million characters for each thread count."""
+    rows: list[dict[str, Any]] = []
+    for version in versions:
+        for name, texts in datasets:
+            chars = sum(len(t) for t in texts)
+            for threads in threads_list:
+                best_wall = float("inf")
+                for _ in range(max(1, repeat)):
+                    t0 = time.perf_counter()
+                    ctok_rs.token_counts(texts, version, threads=threads)
+                    best_wall = min(best_wall, time.perf_counter() - t0)
+                # process_time is coarse on Windows (16 ms): measure CPU over >= 0.3 s
+                reps = max(1, math.ceil(0.3 / best_wall))
+                cpu0 = time.process_time()
+                for _ in range(reps):
+                    ctok_rs.token_counts(texts, version, threads=threads)
+                cpu = (time.process_time() - cpu0) / reps
+                rows.append(
+                    {
+                        "version": version,
+                        "dataset": name,
+                        "threads": threads,
+                        "chars": chars,
+                        "chars_per_sec": chars / best_wall,
+                        "cpu_seconds_per_mchar": cpu / (chars / 1e6),
+                    }
+                )
+    return rows
 
 
 def _best_of(repeat: int, fn: Any) -> tuple[float, Any]:
@@ -466,10 +561,24 @@ def run_benchmarks(args: argparse.Namespace) -> dict[str, Any]:
             "idle_rss_mib": measure_peak_rss_mib(
                 lib, "idle", probe_version, args.synthetic_chars, args.seed
             ),
+            "loaded_rss_mib": measure_peak_rss_mib(
+                lib, "loaded", probe_version, args.synthetic_chars, args.seed
+            ),
             "peak_rss_mib": measure_peak_rss_mib(
                 lib, largest_dataset, probe_version, args.synthetic_chars, args.seed
             ),
+            "latency": measure_latency(
+                ctok_rs.token_count if lib == "ctok_rs" else ctok.token_count,
+                probe_version,
+                LATENCY_CALLS_RS if lib == "ctok_rs" else LATENCY_CALLS_CTOK,
+            ),
         }
+    if hasattr(ctok_rs, "memory_bytes"):
+        summary["ctok_rs"]["memory_bytes"] = {v: ctok_rs.memory_bytes(v) for v in args.versions}
+
+    scaling: list[dict[str, Any]] = []
+    if args.threads and _supports_threads():
+        scaling = measure_scaling(datasets, args.versions, args.threads, args.repeat)
 
     return {
         "hardware": hardware,
@@ -480,11 +589,13 @@ def run_benchmarks(args: argparse.Namespace) -> dict[str, Any]:
             "synthetic_chars": args.synthetic_chars,
             "ctok_synthetic_chars": args.ctok_synthetic_chars,
             "seed": args.seed,
+            "threads": args.threads,
             "largest_dataset": largest_dataset,
             "probe_version": probe_version,
         },
         "results": per_version,
         "summary": summary,
+        "scaling": scaling,
     }
 
 
@@ -544,8 +655,9 @@ def format_markdown(report: dict[str, Any]) -> str:
         [
             f"### Cold Start (v{probe_ver}) & Peak RSS ({largest})",
             "",
-            f"| library | cold start (ms) | idle RSS (MiB) | peak RSS ({largest}, MiB) |",
-            "| --- | ---: | ---: | ---: |",
+            f"| library | cold start (ms) | idle RSS (MiB) | RSS after load (MiB) "
+            f"| peak RSS ({largest}, MiB) |",
+            "| --- | ---: | ---: | ---: | ---: |",
         ]
     )
     for lib, stats in report["summary"].items():
@@ -555,9 +667,58 @@ def format_markdown(report: dict[str, Any]) -> str:
             f"| {label} "
             f"| {cold_ms:.1f} "
             f"| {_fmt_mib(stats['idle_rss_mib'])} "
+            f"| {_fmt_mib(stats.get('loaded_rss_mib'))} "
             f"| {_fmt_mib(stats['peak_rss_mib'])} |"
         )
     lines.append("")
+
+    lines.extend(
+        [
+            f"### Latency per call (v{probe_ver}, microseconds)",
+            "",
+            "| library | " + " | ".join(f"{s:,} chars p50 / p99" for s in LATENCY_SIZES) + " |",
+            "| --- | " + " | ".join("---:" for _ in LATENCY_SIZES) + " |",
+        ]
+    )
+    for lib, stats in report["summary"].items():
+        label = "ctok-rs" if lib == "ctok_rs" else lib
+        cells = [
+            f"{stats['latency'][str(s)]['p50_us']:,.1f} / {stats['latency'][str(s)]['p99_us']:,.1f}"
+            for s in LATENCY_SIZES
+        ]
+        lines.append(f"| {label} | " + " | ".join(cells) + " |")
+    lines.append("")
+
+    mem = report["summary"].get("ctok_rs", {}).get("memory_bytes")
+    if mem:
+        lines.append(
+            "Vocabulary memory (`memory_bytes`): "
+            + ", ".join(f"v{v} {b:,} B" for v, b in mem.items())
+        )
+        lines.append("")
+
+    scaling = report.get("scaling") or []
+    if scaling:
+        threads_list = sorted({r["threads"] for r in scaling})
+        lines.extend(
+            [
+                "### Thread scaling (`threads=N`): million chars/s (CPU s per million chars)",
+                "",
+                "| version | dataset | " + " | ".join(f"{t} thr" for t in threads_list) + " |",
+                "| --- | --- | " + " | ".join("---:" for _ in threads_list) + " |",
+            ]
+        )
+        by_key = {(r["version"], r["dataset"], r["threads"]): r for r in scaling}
+        for version in report["results"]:
+            for row in report["results"][version]:
+                cells = []
+                for t in threads_list:
+                    r = by_key[(version, row["dataset"], t)]
+                    cells.append(
+                        f"{r['chars_per_sec'] / 1e6:.1f} ({r['cpu_seconds_per_mchar']:.3f})"
+                    )
+                lines.append(f"| {version} | {row['dataset']} | " + " | ".join(cells) + " |")
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -600,6 +761,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=42,
         help="PRNG seed for synthetic text generation (default: 42)",
+    )
+    parser.add_argument(
+        "--threads",
+        nargs="*",
+        type=int,
+        default=[1, 2, 4, 8],
+        help="Thread counts for the scaling table; pass none to skip it (default: 1 2 4 8)",
     )
     parser.add_argument(
         "--json",

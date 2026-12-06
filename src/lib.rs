@@ -163,6 +163,12 @@ impl TokenCounter {
         self.model.meta.message_overhead as usize
     }
 
+    /// Heap bytes this counter holds for its vocabulary: the trie, the character sets and the frame-tail
+    /// cache. The embedded piece list and the process-wide Unicode tables are not included.
+    pub fn memory_bytes(&self) -> usize {
+        self.model.memory_bytes()
+    }
+
     #[cfg(test)]
     pub(crate) fn model(&self) -> &Model {
         &self.model
@@ -333,6 +339,11 @@ pub fn token_counts_threads<S: AsRef<str> + Sync>(
     threads: usize,
 ) -> Result<Vec<usize>, Error> {
     Ok(counter(Family::from_version(version)?)?.count_batch_threads(texts, threads))
+}
+
+/// Heap bytes held by the loaded vocabulary that serves `version` (see [`TokenCounter::memory_bytes`]).
+pub fn memory_bytes(version: &str) -> Result<usize, Error> {
+    Ok(counter(Family::from_version(version)?)?.memory_bytes())
 }
 
 /// JSON text naming the Python, `unicodedata` and `regex` versions the embedded Unicode tables were frozen from.

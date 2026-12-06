@@ -1,10 +1,12 @@
 """Generate light and dark GitHub-friendly SVG charts from benchmark results.
 
 Usage:
-    python benchmarks/plot.py [--results PATH] [--parity PATH] [--out DIR]
+    python benchmarks/plot.py [--results PATH] [--baseline PATH] [--parity PATH]
+        [--out DIR] [--png DIR]
 
 Defaults resolve relative to the repository root:
     --results  latest non-parity JSON in benchmarks/results/
+    --baseline benchmark JSON of the previous ctok-rs version (drawn next to the new one)
     --parity   latest parity-*.json in benchmarks/results/
     --out      docs/img/
 
@@ -61,6 +63,7 @@ class Theme:
     axis: str
     border: str
     ctok_rs: str
+    ctok_rs_prev: str
     ctok: str
     ramp: tuple[str, str, str]
     good: str
@@ -79,6 +82,7 @@ THEMES: dict[str, Theme] = {
         axis="#c2c2c2",
         border="#e3e3e3",
         ctok_rs="#257de0",
+        ctok_rs_prev="#8dbcf2",
         ctok="#f47230",
         ramp=("#84b9f3", "#2370cd", "#0e3d7e"),
         good="#0aac23",
@@ -95,6 +99,7 @@ THEMES: dict[str, Theme] = {
         axis="#474747",
         border="#30363d",
         ctok_rs="#338ced",
+        ctok_rs_prev="#1b5ea6",
         ctok="#e76624",
         ramp=("#9dc8f7", "#519ced", "#1b64be"),
         good="#0aac23",
@@ -111,9 +116,20 @@ def resolve_repo_path(raw: str | Path) -> Path:
     return path if path.is_absolute() else REPO_ROOT / path
 
 
+def _run_date(path: Path) -> str:
+    return json.loads(path.read_text(encoding="utf-8"))["hardware"]["date_utc"]
+
+
 def find_default_inputs(results_dir: Path) -> tuple[Path, Path]:
-    """Locate the latest benchmark JSON and parity JSON in benchmarks/results."""
-    bench_files = sorted(p for p in results_dir.glob("*.json") if not p.name.startswith("parity-"))
+    """Locate the latest benchmark JSON (by run date; baselines excluded) and parity JSON."""
+    bench_files = sorted(
+        (
+            p
+            for p in results_dir.glob("*.json")
+            if not p.name.startswith("parity-") and "baseline" not in p.name
+        ),
+        key=_run_date,
+    )
     parity_files = sorted(results_dir.glob("parity-*.json"))
     if not bench_files:
         raise FileNotFoundError(f"No benchmark JSON found in {results_dir}")
@@ -287,9 +303,16 @@ def postprocess_svg(svg_text: str) -> str:
     return cleaned
 
 
+PNG_DIR: Path | None = None  # set by --png to also render a PNG of every chart for review
+
+
 def save_svg(fig: Figure, path: Path) -> None:
     """Render figure to deterministic SVG, post-process fonts, and write to disk."""
     from io import StringIO
+
+    if PNG_DIR is not None:
+        card = fig.patches[0].get_facecolor()
+        fig.savefig(PNG_DIR / f"{path.stem}.png", dpi=150, facecolor=card)
 
     buf = StringIO()
     fig.savefig(
@@ -309,104 +332,156 @@ def format_m_chars(val_m: float) -> str:
     return f"{val_m:.1f}" if val_m >= 1.0 else f"{val_m:.2f}"
 
 
-def plot_throughput(bench: dict[str, Any], theme: Theme, out_path: Path) -> None:
-    """Render horizontal grouped throughput bars for version 3.0."""
+def nice_axis(vmax: float, headroom: float = 1.22) -> tuple[float, list[float]]:
+    """Axis limit with room for a value label, and round ticks that follow the data."""
+    limit = vmax * headroom
+    raw = limit / 5.0
+    mag = 10 ** math.floor(math.log10(raw))
+    step = next(m * mag for m in (1, 2, 5, 10) if m * mag >= raw)
+    ticks = [i * step for i in range(int(limit // step) + 1)]
+    return limit, ticks
+
+
+def version_labels(
+    bench: dict[str, Any], baseline: dict[str, Any] | None
+) -> tuple[str, str | None]:
+    new = f"ctok-rs {bench['hardware']['ctok_rs_version']}"
+    prev = f"ctok-rs {baseline['hardware']['ctok_rs_version']}" if baseline else None
+    return new, prev
+
+
+def baseline_rates(baseline: dict[str, Any] | None, version: str) -> dict[str, float]:
+    if not baseline:
+        return {}
+    return {r["dataset"]: r["ctok_rs_batch_chars_per_sec"] for r in baseline["results"][version]}
+
+
+def add_legend(target: Any, entries: list[tuple[Any, str]], theme: Theme, **kwargs: Any) -> None:
+    leg = target.legend(
+        handles=[h for h, _ in entries],
+        labels=[label for _, label in entries],
+        frameon=False,
+        fontsize=9.5,
+        **kwargs,
+    )
+    for txt in leg.get_texts():
+        txt.set_color(theme.ink)
+
+
+def bar_swatch(color: str) -> Rectangle:
+    return Rectangle((0, 0), 1, 1, facecolor=color, edgecolor="none")
+
+
+def plot_throughput(
+    bench: dict[str, Any],
+    theme: Theme,
+    out_path: Path,
+    baseline: dict[str, Any] | None = None,
+) -> None:
+    """Render horizontal grouped throughput bars for version 3.0: ctok, previous and new ctok-rs."""
+    new_label, prev_label = version_labels(bench, baseline)
     rows_by_name = {r["dataset"]: r for r in bench["results"]["3.0"]}
+    prev_rates = baseline_rates(baseline, "3.0")
     labels = [label for _, label in CORPUS_ORDER]
     rs_vals = [rows_by_name[k]["ctok_rs_batch_chars_per_sec"] / 1e6 for k, _ in CORPUS_ORDER]
+    prev_vals = [prev_rates[k] / 1e6 for k, _ in CORPUS_ORDER] if baseline else None
     ct_vals = [rows_by_name[k]["ctok_chars_per_sec"] / 1e6 for k, _ in CORPUS_ORDER]
 
     lo_m = round(min(rs_vals))
     hi_m = round(max(rs_vals))
-    title = f"Throughput: ctok-rs counts {lo_m}-{hi_m} million characters per second"
+    title = f"Throughput: {new_label} counts {lo_m}-{hi_m} million characters per second"
     subtitle = (
         "Claude 3 to Opus 4.6 family (version 3.0), single thread, higher is better.\n"
         "Other versions: see the tables below the chart."
     )
 
-    height_in = 3.85
+    series = [(rs_vals, theme.ctok_rs, new_label)]
+    if prev_vals is not None and prev_label:
+        series.append((prev_vals, theme.ctok_rs_prev, prev_label))
+    series.append((ct_vals, theme.ctok, "ctok 1.4.0"))
+
+    n = len(series)
+    bar_h = 0.30 if n == 2 else 0.24
+    gap = 0.06  # ~2px surface gap between bars of a group
+    pitch = bar_h + gap
+    height_in = 3.85 if n == 2 else 4.55
     with plt.rc_context(build_rc_params(theme)):
         fig = new_card_figure(height_in, theme)
         add_header(fig, height_in, theme, title, subtitle)
 
+        ax_h = 2.08 if n == 2 else 2.78
         ax = fig.add_axes(
-            [1.70 / FIG_WIDTH_IN, 0.62 / height_in, 6.38 / FIG_WIDTH_IN, 2.08 / height_in]
+            [1.70 / FIG_WIDTH_IN, 0.62 / height_in, 6.38 / FIG_WIDTH_IN, ax_h / height_in]
         )
         style_axes_clean(ax, theme)
-        xmax = max(max(rs_vals), max(ct_vals)) * 1.15  # room for the value labels
-        tick_step = 5 if xmax <= 40 else 10
+        xmax, ticks = nice_axis(max(max(vals) for vals, _, _ in series))
         ax.set_xlim(0, xmax)
         ax.set_ylim(-0.6, len(CORPUS_ORDER) - 0.4)
         ax.invert_yaxis()
-        ax.set_xticks(list(range(0, int(xmax) + 1, tick_step)))
+        ax.set_xticks(ticks)
         ax.set_yticks(range(len(CORPUS_ORDER)))
         ax.set_yticklabels(labels)
         ax.set_xlabel("million characters per second", fontsize=9.5, color=theme.ink2, labelpad=6)
         ax.xaxis.grid(True, zorder=0)
         ax.set_axisbelow(True)
 
-        bar_h = 0.30
-        gap = 0.06  # ~2px surface gap between pair bars
-        offset = (bar_h + gap) / 2.0
-        for idx, (rs_v, ct_v) in enumerate(zip(rs_vals, ct_vals)):
-            draw_rounded_hbar(ax, idx - offset, rs_v, bar_h, theme.ctok_rs)
-            draw_rounded_hbar(ax, idx + offset, ct_v, bar_h, theme.ctok)
-            ax.text(
-                rs_v + 0.35,
-                idx - offset,
-                format_m_chars(rs_v),
-                fontsize=9.5,
-                color=theme.ink,
-                va="center",
-                ha="left",
-            )
-            ax.text(
-                ct_v + 0.35,
-                idx + offset,
-                format_m_chars(ct_v),
-                fontsize=9.5,
-                color=theme.ink,
-                va="center",
-                ha="left",
-            )
+        pad = xmax * 0.012
+        for idx in range(len(CORPUS_ORDER)):
+            for pos, (vals, color, _) in enumerate(series):
+                y = idx + (pos - (n - 1) / 2.0) * pitch
+                draw_rounded_hbar(ax, y, vals[idx], bar_h, color)
+                ax.text(
+                    vals[idx] + pad,
+                    y,
+                    format_m_chars(vals[idx]),
+                    fontsize=9.5,
+                    color=theme.ink,
+                    va="center",
+                    ha="left",
+                )
 
-        handles = [
-            Rectangle((0, 0), 1, 1, facecolor=theme.ctok_rs, edgecolor="none", label="ctok-rs"),
-            Rectangle((0, 0), 1, 1, facecolor=theme.ctok, edgecolor="none", label="ctok 1.4.0"),
-        ]
-        leg = ax.legend(
-            handles=handles,
+        add_legend(
+            ax,
+            [(bar_swatch(color), label) for _, color, label in series],
+            theme,
             loc="lower right",
             bbox_to_anchor=(1.0, 1.03),
-            ncol=2,
-            frameon=False,
-            fontsize=9.5,
+            ncol=n,
             handlelength=1.1,
             handleheight=0.8,
             columnspacing=1.4,
         )
-        for txt in leg.get_texts():
-            txt.set_color(theme.ink)
-
         save_svg(fig, out_path)
 
 
-def plot_speedup(bench: dict[str, Any], theme: Theme, out_path: Path) -> None:
-    """Render Cleveland dot plot of speedup across versions 3.0, 4.7, and 4.8."""
+def plot_speedup(
+    bench: dict[str, Any],
+    theme: Theme,
+    out_path: Path,
+    baseline: dict[str, Any] | None = None,
+) -> None:
+    """Render a dot plot of speedup over ctok per version (new ctok-rs filled, previous hollow)."""
+    new_label, prev_label = version_labels(bench, baseline)
     versions = [("3.0", "v3.0", "o", 9.0), ("4.7", "v4.7", "D", 8.0), ("4.8", "v4.8", "s", 8.5)]
     labels = [label for _, label in CORPUS_ORDER]
 
-    points: list[tuple[int, str, float]] = []
+    # (row, version, speedup, is_previous)
+    points: list[tuple[int, str, float, bool]] = []
     for ver, _, _, _ in versions:
-        by_ds = {r["dataset"]: r["speedup"] for r in bench["results"][ver]}
+        ctok_rate = {r["dataset"]: r["ctok_chars_per_sec"] for r in bench["results"][ver]}
+        new_rate = {r["dataset"]: r["ctok_rs_batch_chars_per_sec"] for r in bench["results"][ver]}
+        prev_rate = baseline_rates(baseline, ver)
         for row_idx, (key, _) in enumerate(CORPUS_ORDER):
-            points.append((row_idx, ver, float(by_ds[key])))
+            points.append((row_idx, ver, new_rate[key] / ctok_rate[key], False))
+            if baseline:
+                points.append((row_idx, ver, prev_rate[key] / ctok_rate[key], True))
 
     min_pt = min(points, key=lambda p: p[2])
     max_pt = max(points, key=lambda p: p[2])
-    title = f"{min_pt[2]:.0f}\u00d7 to {max_pt[2]:.0f}\u00d7 faster than ctok"
+    title = f"{min_pt[2]:.0f}× to {max_pt[2]:.0f}× faster than ctok"
     subtitle = (
-        "Per-corpus speedup of ctok-rs over ctok 1.4.0, by token-count version.\n"
+        f"Per-corpus speedup of ctok-rs over ctok 1.4.0, by token-count version"
+        f"{f' ({new_label} filled, {prev_label} hollow)' if prev_label else ''}.\n"
         "Single thread, higher is better."
     )
 
@@ -428,17 +503,14 @@ def plot_speedup(bench: dict[str, Any], theme: Theme, out_path: Path) -> None:
         ax.invert_yaxis()
         ticks = list(range(lo + step, hi, step))
         ax.set_xticks(ticks)
-        ax.set_xticklabels([f"{t}\u00d7" for t in ticks])
+        ax.set_xticklabels([f"{t}×" for t in ticks])
         ax.set_yticks(range(len(CORPUS_ORDER)))
         ax.set_yticklabels(labels)
         ax.xaxis.grid(True, zorder=0)
         ax.set_axisbelow(True)
 
-        for row_idx, (key, _) in enumerate(CORPUS_ORDER):
-            row_vals = [
-                float(next(r["speedup"] for r in bench["results"][v] if r["dataset"] == key))
-                for v, _, _, _ in versions
-            ]
+        for row_idx in range(len(CORPUS_ORDER)):
+            row_vals = [p[2] for p in points if p[0] == row_idx]
             ax.plot(
                 [min(row_vals), max(row_vals)],
                 [row_idx, row_idx],
@@ -448,20 +520,21 @@ def plot_speedup(bench: dict[str, Any], theme: Theme, out_path: Path) -> None:
             )
 
         for (ver, _, marker, msize), color in zip(versions, theme.ramp):
-            by_ds = {r["dataset"]: r["speedup"] for r in bench["results"][ver]}
-            xs = [float(by_ds[k]) for k, _ in CORPUS_ORDER]
-            ys = list(range(len(CORPUS_ORDER)))
-            ax.plot(
-                xs,
-                ys,
-                linestyle="none",
-                marker=marker,
-                markersize=msize,
-                markerfacecolor=color,
-                markeredgecolor=theme.surface,
-                markeredgewidth=1.5,
-                zorder=4,
-            )
+            for is_prev in (True, False) if baseline else (False,):
+                pts = sorted(
+                    (p for p in points if p[1] == ver and p[3] == is_prev), key=lambda p: p[0]
+                )
+                ax.plot(
+                    [p[2] for p in pts],
+                    [p[0] for p in pts],
+                    linestyle="none",
+                    marker=marker,
+                    markersize=msize,
+                    markerfacecolor=theme.surface if is_prev else color,
+                    markeredgecolor=color if is_prev else theme.surface,
+                    markeredgewidth=1.6 if is_prev else 1.5,
+                    zorder=3 if is_prev else 4,
+                )
 
         # Label only global min and max dots to avoid crowding close markers.
         min_x_off = -1.8 if min_pt[2] > 10 else 1.8
@@ -469,7 +542,7 @@ def plot_speedup(bench: dict[str, Any], theme: Theme, out_path: Path) -> None:
         ax.text(
             min_pt[2] + min_x_off,
             min_pt[0],
-            f"{min_pt[2]:.0f}\u00d7",
+            f"{min_pt[2]:.0f}×",
             fontsize=9.5,
             fontweight="semibold",
             color=theme.ink,
@@ -481,7 +554,7 @@ def plot_speedup(bench: dict[str, Any], theme: Theme, out_path: Path) -> None:
         ax.text(
             max_pt[2] + max_x_off,
             max_pt[0],
-            f"{max_pt[2]:.0f}\u00d7",
+            f"{max_pt[2]:.0f}×",
             fontsize=9.5,
             fontweight="semibold",
             color=theme.ink,
@@ -489,99 +562,94 @@ def plot_speedup(bench: dict[str, Any], theme: Theme, out_path: Path) -> None:
             ha=max_ha,
         )
 
-        handles = [
-            Line2D(
-                [0],
-                [0],
-                linestyle="none",
-                marker=marker,
-                markersize=msize,
-                markerfacecolor=color,
-                markeredgecolor=theme.surface,
-                markeredgewidth=1.5,
-                label=vlabel,
+        entries: list[tuple[Any, str]] = []
+        for (_, vlabel, marker, msize), color in zip(versions, theme.ramp):
+            entries.append(
+                (
+                    Line2D(
+                        [0],
+                        [0],
+                        linestyle="none",
+                        marker=marker,
+                        markersize=msize,
+                        markerfacecolor=color,
+                        markeredgecolor=theme.surface,
+                        markeredgewidth=1.5,
+                    ),
+                    vlabel,
+                )
             )
-            for (_, vlabel, marker, msize), color in zip(versions, theme.ramp)
-        ]
-        leg = ax.legend(
-            handles=handles,
+        add_legend(
+            ax,
+            entries,
+            theme,
             loc="lower right",
             bbox_to_anchor=(1.0, 1.03),
             ncol=3,
-            frameon=False,
-            fontsize=9.5,
             handletextpad=0.4,
             columnspacing=1.2,
         )
-        for txt in leg.get_texts():
-            txt.set_color(theme.ink)
-
         save_svg(fig, out_path)
 
 
-def plot_resources(bench: dict[str, Any], theme: Theme, out_path: Path) -> None:
-    """Render side-by-side small multiples for cold start and peak memory."""
+def plot_resources(
+    bench: dict[str, Any],
+    theme: Theme,
+    out_path: Path,
+    baseline: dict[str, Any] | None = None,
+) -> None:
+    """Render side-by-side small multiples for cold start and peak memory (ctok, previous, new)."""
     hw = bench["hardware"]
+    new_label, prev_label = version_labels(bench, baseline)
     rs_sum = bench["summary"]["ctok_rs"]
     ct_sum = bench["summary"]["ctok"]
+    pv_sum = baseline["summary"]["ctok_rs"] if baseline else None
 
-    rs_cold_ms = rs_sum["cold_start_seconds"] * 1000.0
-    ct_cold_ms = ct_sum["cold_start_seconds"] * 1000.0
-    rs_peak = rs_sum["peak_rss_mib"]
-    ct_peak = ct_sum["peak_rss_mib"]
+    cold = [("new", rs_sum["cold_start_seconds"] * 1000.0)]
+    peak = [("new", rs_sum["peak_rss_mib"])]
+    if pv_sum:
+        cold.append(("prev", pv_sum["cold_start_seconds"] * 1000.0))
+        peak.append(("prev", pv_sum["peak_rss_mib"]))
+    cold.append(("ctok", ct_sum["cold_start_seconds"] * 1000.0))
+    peak.append(("ctok", ct_sum["peak_rss_mib"]))
     rs_idle = rs_sum["idle_rss_mib"]
     ct_idle = ct_sum["idle_rss_mib"]
 
-    cold_ratio = ct_cold_ms / rs_cold_ms
-    mem_ratio = ct_peak / rs_peak
-    title = f"Cold start {cold_ratio:.1f}\u00d7 faster, peak memory {mem_ratio:.1f}\u00d7 lower"
+    cold_ratio = cold[-1][1] / cold[0][1]
+    mem_ratio = peak[-1][1] / peak[0][1]
+    title = f"Cold start {cold_ratio:.1f}× faster, peak memory {mem_ratio:.1f}× lower"
     subtitle = (
-        f"ctok-rs {hw['ctok_rs_version']} vs ctok {hw['ctok_version']}, lower is better. "
+        f"{new_label} vs ctok {hw['ctok_version']}, lower is better. "
         f"Idle memory is equal ({rs_idle:.1f} vs {ct_idle:.1f} MiB)."
     )
+    names = {"new": new_label, "prev": prev_label or "", "ctok": "ctok 1.4.0"}
+    colors = {"new": theme.ctok_rs, "prev": theme.ctok_rs_prev, "ctok": theme.ctok}
+    n = len(cold)
 
-    height_in = 2.75
+    height_in = 2.75 if n == 2 else 3.35
     with plt.rc_context(build_rc_params(theme)):
         fig = new_card_figure(height_in, theme)
         add_header(fig, height_in, theme, title, subtitle)
 
         panel_y = 0.60 / height_in
-        panel_h = 1.10 / height_in
-        panel_w = 3.22 / FIG_WIDTH_IN
-        ax_l = fig.add_axes([1.02 / FIG_WIDTH_IN, panel_y, panel_w, panel_h])
-        ax_r = fig.add_axes([4.82 / FIG_WIDTH_IN, panel_y, panel_w, panel_h])
+        panel_h = (1.10 if n == 2 else 1.70) / height_in
+        panel_w = 2.5 / FIG_WIDTH_IN
+        ax_l = fig.add_axes([1.45 / FIG_WIDTH_IN, panel_y, panel_w, panel_h])
+        ax_r = fig.add_axes([5.55 / FIG_WIDTH_IN, panel_y, panel_w, panel_h])
 
         panels = [
-            (
-                ax_l,
-                "Cold start (import + first count)",
-                [rs_cold_ms, ct_cold_ms],
-                [f"{rs_cold_ms:.0f} ms", f"{ct_cold_ms:.0f} ms"],
-                450.0,
-                [0, 100, 200, 300, 400],
-                "ms",
-                True,
-            ),
-            (
-                ax_r,
-                "Peak memory on the UDHR corpus",
-                [rs_peak, ct_peak],
-                [f"{rs_peak:.1f} MiB", f"{ct_peak:.1f} MiB"],
-                130.0,
-                [0, 25, 50, 75, 100],
-                "MiB",
-                False,
-            ),
+            (ax_l, "Cold start (import + first count)", cold, "ms", "{:.0f} ms"),
+            (ax_r, "Peak memory on the UDHR corpus", peak, "MiB", "{:.1f} MiB"),
         ]
-
-        for ax, heading, vals, val_labels, xmax, ticks, unit, show_ylabels in panels:
+        for ax, heading, series, unit, fmt in panels:
             style_axes_clean(ax, theme)
+            xmax, ticks = nice_axis(max(v for _, v in series), headroom=1.45)
             ax.set_xlim(0, xmax)
-            ax.set_ylim(-0.55, 1.55)
+            ax.set_ylim(-0.55, n - 0.45)
             ax.invert_yaxis()
             ax.set_xticks(ticks)
-            ax.set_yticks([0, 1])
-            ax.set_yticklabels(["ctok-rs", "ctok"] if show_ylabels else ["", ""])
+            ax.set_yticks(range(n))
+            ax.set_yticklabels([names[k] for k, _ in series])
             ax.set_xlabel(unit, fontsize=9.5, color=theme.ink2, labelpad=5)
             ax.xaxis.grid(True, zorder=0)
             ax.set_axisbelow(True)
@@ -596,38 +664,17 @@ def plot_resources(bench: dict[str, Any], theme: Theme, out_path: Path) -> None:
                 ha="left",
                 va="bottom",
             )
-            bar_h = 0.42
-            draw_rounded_hbar(ax, 0.0, vals[0], bar_h, theme.ctok_rs)
-            draw_rounded_hbar(ax, 1.0, vals[1], bar_h, theme.ctok)
-            pad = xmax * 0.025
-            for y_pos, val, vlabel in zip([0.0, 1.0], vals, val_labels):
+            for y_pos, (key, val) in enumerate(series):
+                draw_rounded_hbar(ax, float(y_pos), val, 0.42 if n == 2 else 0.5, colors[key])
                 ax.text(
-                    val + pad,
+                    val + xmax * 0.025,
                     y_pos,
-                    vlabel,
+                    fmt.format(val),
                     fontsize=9.5,
                     color=theme.ink,
                     va="center",
                     ha="left",
                 )
-
-        handles = [
-            Rectangle((0, 0), 1, 1, facecolor=theme.ctok_rs, edgecolor="none", label="ctok-rs"),
-            Rectangle((0, 0), 1, 1, facecolor=theme.ctok, edgecolor="none", label="ctok 1.4.0"),
-        ]
-        leg = fig.legend(
-            handles=handles,
-            loc="upper right",
-            bbox_to_anchor=(1.0 - 0.28 / FIG_WIDTH_IN, 1.0 - 0.16 / height_in),
-            ncol=2,
-            frameon=False,
-            fontsize=9.5,
-            handlelength=1.1,
-            handleheight=0.8,
-            columnspacing=1.4,
-        )
-        for txt in leg.get_texts():
-            txt.set_color(theme.ink)
 
         save_svg(fig, out_path)
 
@@ -984,6 +1031,18 @@ def parse_args() -> argparse.Namespace:
         default="docs/img",
         help="Output directory for SVG files (default: docs/img).",
     )
+    parser.add_argument(
+        "--baseline",
+        type=str,
+        default=None,
+        help="Benchmark JSON of the previous ctok-rs version, drawn next to the new one.",
+    )
+    parser.add_argument(
+        "--png",
+        type=str,
+        default=None,
+        help="Also write a PNG of every chart to this directory (for reviewing the layout).",
+    )
     return parser.parse_args()
 
 
@@ -997,11 +1056,20 @@ def main() -> None:
 
     bench = json.loads(results_path.read_text(encoding="utf-8"))
     parity = json.loads(parity_path.read_text(encoding="utf-8"))
+    baseline = (
+        json.loads(resolve_repo_path(args.baseline).read_text(encoding="utf-8"))
+        if args.baseline
+        else None
+    )
+    if args.png:
+        global PNG_DIR
+        PNG_DIR = resolve_repo_path(args.png)
+        PNG_DIR.mkdir(parents=True, exist_ok=True)
 
     for variant, theme in THEMES.items():
-        plot_throughput(bench, theme, out_dir / f"throughput-{variant}.svg")
-        plot_speedup(bench, theme, out_dir / f"speedup-{variant}.svg")
-        plot_resources(bench, theme, out_dir / f"resources-{variant}.svg")
+        plot_throughput(bench, theme, out_dir / f"throughput-{variant}.svg", baseline)
+        plot_speedup(bench, theme, out_dir / f"speedup-{variant}.svg", baseline)
+        plot_resources(bench, theme, out_dir / f"resources-{variant}.svg", baseline)
         plot_accuracy(parity, theme, out_dir / f"accuracy-{variant}.svg")
         plot_pipeline(theme, out_dir / f"pipeline-{variant}.svg")
 
