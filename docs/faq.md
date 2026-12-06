@@ -37,7 +37,7 @@ No. `ctok-rs` is an unofficial Rust port of [sanderland/ctok](https://github.com
 
 ## Is it Rust or Python?
 
-Both. The core counter is written in Rust (`ctok-rs` crate) and packaged as a CPython extension module (`ctok_rs` on PyPI) via PyO3 with `abi3` wheels for Python >= 3.10 and zero runtime Python dependencies. In Rust projects, you can add `ctok-rs` as a git dependency in `Cargo.toml` (`ctok-rs = { git = "https://github.com/StevenTran0410/ctok-rs", tag = "v0.1.2" }`).
+Both. The core counter is written in Rust (`ctok-rs` crate) and packaged as a CPython extension module (`ctok_rs` on PyPI) via PyO3 with `abi3` wheels for Python >= 3.10 and zero runtime Python dependencies. In Rust projects, you can add `ctok-rs` as a git dependency in `Cargo.toml` (`ctok-rs = { git = "https://github.com/StevenTran0410/ctok-rs", tag = "v0.1.3" }`).
 
 ## Does it send data anywhere?
 
@@ -45,7 +45,7 @@ No. Neither the Rust library (`src/`) nor the Python wrapper (`python/ctok_rs/`)
 
 ## How fast is it compared to `ctok`?
 
-`ctok-rs` is tens of times faster than `ctok` in pure Python (see [README Performance](../README.md#performance)) on a single thread, eliminating the need for process worker pools, and `token_counts` releases the Python GIL while Rust processes batches. See [ctok-vs-ctok-rs.md](ctok-vs-ctok-rs.md) for a fuller comparison.
+`ctok-rs` is tens of times faster than `ctok` in pure Python (see [README Performance](../README.md#performance)) on a single thread, eliminating the need for process worker pools, and `token_counts` releases the Python GIL while Rust processes batches (`threads=0` counts a batch on every core). See [ctok-vs-ctok-rs.md](ctok-vs-ctok-rs.md) for a fuller comparison.
 
 ## Does it support `tokenize()` or `pieces()`?
 

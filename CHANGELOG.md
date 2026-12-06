@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-06
+
+### Added
+
+- `token_counts(texts, version, threads=N)` (Python) and `TokenCounter::count_batch_threads` / `token_counts_threads` (Rust) count a batch on several threads: `1` (the default) is the calling thread, `0` uses every core, and batches under 64 KiB stay serial. Counts do not depend on `threads`. On version 3.0, 8 threads are 3.3x to 5.9x faster than 1 thread on the multi-text corpora; a batch of one text does not speed up.
+- `memory_bytes(version)` (Python) and `TokenCounter::memory_bytes` / `memory_bytes` (Rust): heap bytes held by a loaded vocabulary.
+- Free-threaded Python 3.14t: the module declares `gil_used = false`, `cp314t` wheels are built for Linux `manylinux`, Windows and macOS, and a test checks that counting on Python threads uses more than 1.3 CPU seconds per wall second. pyo3 is bumped from 0.23 to 0.29.
+- Release safety: a gate job (tag equals the `Cargo.toml` version, `cargo test`, `pytest`) runs before any wheel is built; manual release runs have a `dry_run` input (default on) that skips publishing; every built wheel and the sdist is installed into a fresh environment and run through the test suite; a manual `bench.yml` workflow runs the benchmark on one pinned CPU of a GitHub runner and writes the machine to the job summary. These workflow changes were checked with actionlint but not run on GitHub before the release.
+- `BENCHMARKS.md` (method and full tables), `DEVELOPMENT.md` (how it is fast, how a release is made), three bundled benchmark corpora (prose, code, web; sources and licences in `benchmarks/corpora/NOTICE.md`), latency p50/p99 per call, RSS after loading the vocabulary, CPU seconds per million characters and a thread-scaling table in `benchmarks/bench.py`.
+
+### Changed
+
+- Faster counting, identical counts (0 mismatches against ctok 1.4.0 on the corpora, the fuzz suites and every Unicode codepoint, serial and threaded): the marked stream is cut wherever no vocabulary piece can span two neighbouring characters, the cost of every segment of up to 12 characters is cached per thread (4,096 entries), and the segments are tiled with the same DP as before. Single-threaded native throughput is 1.44x that of 0.1.2 (geometric mean over 8 corpora x 3 versions, 1.10x to 1.81x per cell); Python `token_counts` is 1.43x; a 64-character `token_count` call has a p50 of 1.4 us instead of 2.1 us.
+- No peak-memory regression: Python peak RSS on the UDHR corpus is 60.8 MiB against 60.6 MiB for 0.1.2 (the cache is 164 KB per counting thread). The abi3 wheel grows from 686,688 to 719,046 bytes.
+- README charts show `ctok`, `ctok-rs` 0.1.2 and `ctok-rs` 0.1.3 side by side; chart URLs carry a `?v=0.1.3` cache-buster.
+
+### Dropped after measuring
+
+- An ASCII byte path that skips widening the text to `Vec<char>` (that step is 2.5% to 3.7% of the counting time) and a 128-entry ASCII table for the trie root (+0.6% geometric mean, inside the noise) were not kept.
 ## [0.1.2] - 2026-12-06
 
 ### Changed

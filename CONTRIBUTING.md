@@ -13,11 +13,14 @@
 
 - Rust unit and golden tests: `cargo test`
 - Python tests: `pytest` (parity tests require Python 3.12 and `pip install ctok==1.4.0 regex==2026.5.9`)
-- Fuzz parity against upstream: `python tools/fuzz_parity.py`
+- Fuzz parity against upstream: `python tools/fuzz_parity.py` (add `--threads 0` to run the parallel batch path, `--all-codepoints` for the full sweep)
+- Parity and exact-match tables used in the README: `python tools/parity_report.py`
 - Lint and formatting:
   - `cargo fmt --check`
   - `cargo clippy --all-targets -- -D warnings`
-  - `ruff check .`
+  - `ruff check .` and `ruff format --check python tools tests benchmarks`
+
+How the counter works and how a release is made: [DEVELOPMENT.md](DEVELOPMENT.md). How the numbers are measured: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Generated data and vocabulary pins
 
@@ -37,3 +40,4 @@
 - [ ] `ruff check .` passes with no warnings.
 - [ ] `cargo test` and `pytest` pass, with 0 parity mismatches on upstream corpora and fuzz inputs.
 - [ ] `CHANGELOG.md` updated if user-facing behavior changed.
+- [ ] A speed change comes with `benchmarks/bench.py` numbers against the previous release on the same machine (median of several runs, with the spread), and no peak-memory increase.

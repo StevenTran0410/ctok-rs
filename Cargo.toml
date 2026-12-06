@@ -1,6 +1,6 @@
 [package]
 name = "ctok-rs"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 description = "Exact Rust port of ctok's offline Claude token counter, with Python bindings"
 license = "MIT"

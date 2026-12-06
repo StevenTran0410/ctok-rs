@@ -460,131 +460,134 @@ def plot_speedup(
     out_path: Path,
     baseline: dict[str, Any] | None = None,
 ) -> None:
-    """Render a dot plot of speedup over ctok per version (new ctok-rs filled, previous hollow)."""
+    """Render a dumbbell plot of speedup over ctok: previous ctok-rs (hollow) to new (filled)."""
     new_label, prev_label = version_labels(bench, baseline)
-    versions = [("3.0", "v3.0", "o", 9.0), ("4.7", "v4.7", "D", 8.0), ("4.8", "v4.8", "s", 8.5)]
-    labels = [label for _, label in CORPUS_ORDER]
+    versions = [("3.0", "v3.0", "o", 8.0), ("4.7", "v4.7", "D", 7.0), ("4.8", "v4.8", "s", 7.5)]
 
-    # (row, version, speedup, is_previous)
-    points: list[tuple[int, str, float, bool]] = []
-    for ver, _, _, _ in versions:
+    def speedups(source: dict[str, Any], ver: str) -> dict[str, float]:
         ctok_rate = {r["dataset"]: r["ctok_chars_per_sec"] for r in bench["results"][ver]}
-        new_rate = {r["dataset"]: r["ctok_rs_batch_chars_per_sec"] for r in bench["results"][ver]}
-        prev_rate = baseline_rates(baseline, ver)
-        for row_idx, (key, _) in enumerate(CORPUS_ORDER):
-            points.append((row_idx, ver, new_rate[key] / ctok_rate[key], False))
-            if baseline:
-                points.append((row_idx, ver, prev_rate[key] / ctok_rate[key], True))
+        rate = {r["dataset"]: r["ctok_rs_batch_chars_per_sec"] for r in source["results"][ver]}
+        return {key: rate[key] / ctok_rate[key] for key in rate if key in ctok_rate}
 
-    min_pt = min(points, key=lambda p: p[2])
-    max_pt = max(points, key=lambda p: p[2])
-    title = f"{min_pt[2]:.0f}× to {max_pt[2]:.0f}× faster than ctok"
+    new = {ver: speedups(bench, ver) for ver, *_ in versions}
+    prev = {ver: speedups(baseline, ver) for ver, *_ in versions} if baseline else {}
+    new_vals = [new[ver][key] for ver, *_ in versions for key, _ in CORPUS_ORDER]
+    all_vals = new_vals + [prev[ver][key] for ver in prev for key, _ in CORPUS_ORDER]
+    title = f"{min(new_vals):.0f}× to {max(new_vals):.0f}× faster than ctok"
     subtitle = (
         f"Per-corpus speedup of ctok-rs over ctok 1.4.0, by token-count version"
         f"{f' ({new_label} filled, {prev_label} hollow)' if prev_label else ''}.\n"
         "Single thread, higher is better."
     )
 
-    height_in = 3.60
+    n_ver = len(versions)
+    pitch = n_ver + 1  # one empty row between corpora
+    n_rows = len(CORPUS_ORDER) * pitch - 1
+    height_in = 1.20 + 0.168 * n_rows
+    left, width = 1.95, 6.13
     with plt.rc_context(build_rc_params(theme)):
         fig = new_card_figure(height_in, theme)
         add_header(fig, height_in, theme, title, subtitle)
 
         ax = fig.add_axes(
-            [1.70 / FIG_WIDTH_IN, 0.50 / height_in, 6.38 / FIG_WIDTH_IN, 1.98 / height_in]
+            [
+                left / FIG_WIDTH_IN,
+                0.50 / height_in,
+                width / FIG_WIDTH_IN,
+                (height_in - 1.65) / height_in,
+            ]
         )
         style_axes_clean(ax, theme)
-        # Dot plot: a non-zero baseline is fine and keeps the overlapping dots apart.
-        lo = max(0, int(math.floor((min_pt[2] - 6) / 10.0)) * 10)
-        hi = int(math.ceil((max_pt[2] + 5) / 10.0)) * 10
+        # Dot plot: a non-zero baseline is fine and keeps the dumbbells readable.
+        lo = max(0, int(math.floor((min(all_vals) - 6) / 10.0)) * 10)
+        hi = int(math.ceil((max(all_vals) + 14) / 10.0)) * 10
         step = 10 if hi - lo <= 80 else 20
         ax.set_xlim(lo, hi)
-        ax.set_ylim(-0.6, len(CORPUS_ORDER) - 0.4)
-        ax.invert_yaxis()
+        ax.set_ylim(n_rows - 0.4, -0.6)
         ticks = list(range(lo + step, hi, step))
         ax.set_xticks(ticks)
         ax.set_xticklabels([f"{t}×" for t in ticks])
-        ax.set_yticks(range(len(CORPUS_ORDER)))
-        ax.set_yticklabels(labels)
         ax.xaxis.grid(True, zorder=0)
         ax.set_axisbelow(True)
 
-        for row_idx in range(len(CORPUS_ORDER)):
-            row_vals = [p[2] for p in points if p[0] == row_idx]
-            ax.plot(
-                [min(row_vals), max(row_vals)],
-                [row_idx, row_idx],
-                color=theme.axis,
-                linewidth=1.3,
-                zorder=2,
+        ytick_pos: list[float] = []
+        ytick_lab: list[str] = []
+        for g, (key, corpus) in enumerate(CORPUS_ORDER):
+            ax.text(
+                -0.095,
+                g * pitch + (n_ver - 1) / 2.0,
+                corpus,
+                transform=ax.get_yaxis_transform(),
+                fontsize=10.0,
+                color=theme.ink,
+                ha="right",
+                va="center",
             )
-
-        for (ver, _, marker, msize), color in zip(versions, theme.ramp):
-            for is_prev in (True, False) if baseline else (False,):
-                pts = sorted(
-                    (p for p in points if p[1] == ver and p[3] == is_prev), key=lambda p: p[0]
-                )
-                ax.plot(
-                    [p[2] for p in pts],
-                    [p[0] for p in pts],
-                    linestyle="none",
-                    marker=marker,
-                    markersize=msize,
-                    markerfacecolor=theme.surface if is_prev else color,
-                    markeredgecolor=color if is_prev else theme.surface,
-                    markeredgewidth=1.6 if is_prev else 1.5,
-                    zorder=3 if is_prev else 4,
-                )
-
-        # Label only global min and max dots to avoid crowding close markers.
-        min_x_off = -1.8 if min_pt[2] > 10 else 1.8
-        min_ha = "right" if min_pt[2] > 10 else "left"
-        ax.text(
-            min_pt[2] + min_x_off,
-            min_pt[0],
-            f"{min_pt[2]:.0f}×",
-            fontsize=9.5,
-            fontweight="semibold",
-            color=theme.ink,
-            va="center",
-            ha=min_ha,
-        )
-        max_x_off = 1.8 if max_pt[2] + 8 < hi else -1.8  # right of the dot while the axis has room
-        max_ha = "left" if max_pt[2] + 8 < hi else "right"
-        ax.text(
-            max_pt[2] + max_x_off,
-            max_pt[0],
-            f"{max_pt[2]:.0f}×",
-            fontsize=9.5,
-            fontweight="semibold",
-            color=theme.ink,
-            va="center",
-            ha=max_ha,
-        )
-
-        entries: list[tuple[Any, str]] = []
-        for (_, vlabel, marker, msize), color in zip(versions, theme.ramp):
-            entries.append(
-                (
-                    Line2D(
-                        [0],
-                        [0],
+            for k, (ver, vlabel, marker, msize) in enumerate(versions):
+                y = g * pitch + k
+                ytick_pos.append(y)
+                ytick_lab.append(vlabel)
+                color = theme.ramp[k]
+                a, b = new[ver][key], prev[ver][key] if prev else new[ver][key]
+                ax.plot([a, b], [y, y], color=theme.axis, linewidth=1.3, zorder=2)
+                if prev:
+                    ax.plot(
+                        [b],
+                        [y],
                         linestyle="none",
                         marker=marker,
                         markersize=msize,
-                        markerfacecolor=color,
-                        markeredgecolor=theme.surface,
+                        markerfacecolor=theme.surface,
+                        markeredgecolor=color,
                         markeredgewidth=1.5,
-                    ),
-                    vlabel,
+                        zorder=3,
+                    )
+                ax.plot(
+                    [a],
+                    [y],
+                    linestyle="none",
+                    marker=marker,
+                    markersize=msize,
+                    markerfacecolor=color,
+                    markeredgecolor=theme.surface,
+                    markeredgewidth=1.2,
+                    zorder=4,
                 )
+                ax.text(
+                    max(a, b) + (hi - lo) * 0.018,
+                    y,
+                    f"{a:.0f}×",
+                    fontsize=8.5,
+                    color=theme.ink,
+                    va="center",
+                    ha="left",
+                )
+        ax.set_yticks(ytick_pos)
+        ax.set_yticklabels(ytick_lab)
+        ax.tick_params(axis="y", labelsize=8.5, labelcolor=theme.ink2)
+
+        entries = [
+            (
+                Line2D(
+                    [0],
+                    [0],
+                    linestyle="none",
+                    marker=marker,
+                    markersize=msize,
+                    markerfacecolor=theme.ramp[k],
+                    markeredgecolor=theme.surface,
+                    markeredgewidth=1.2,
+                ),
+                vlabel,
             )
+            for k, (_, vlabel, marker, msize) in enumerate(versions)
+        ]
         add_legend(
             ax,
             entries,
             theme,
             loc="lower right",
-            bbox_to_anchor=(1.0, 1.03),
+            bbox_to_anchor=(1.0, 1.02),
             ncol=3,
             handletextpad=0.4,
             columnspacing=1.2,

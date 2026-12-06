@@ -10,7 +10,7 @@ Install prebuilt wheels from PyPI (Python >= 3.10, zero runtime dependencies):
 pip install ctok-rs
 ```
 
-Prebuilt `abi3` wheels are published for Linux (`manylinux` and `musllinux`, `x86_64` and `aarch64`), Windows (`x64`), and macOS (`x86_64` and `arm64`). To build from source instead (requires a Rust toolchain):
+Prebuilt `abi3` wheels are published for Linux (`manylinux` and `musllinux`, `x86_64` and `aarch64`), Windows (`x64`), and macOS (`x86_64` and `arm64`), plus `cp314t` wheels for the free-threaded build of Python 3.14 (Linux `manylinux`, Windows and macOS). The module declares itself GIL-free, so importing it keeps the GIL off on a free-threaded interpreter. To build from source instead (requires a Rust toolchain):
 
 ```bash
 pip install maturin
@@ -48,6 +48,22 @@ import ctok_rs
 
 ctok_rs.token_counts(["", "hello, world"], "4.8")  # [6, 10]
 ```
+
+### Count a large batch on several cores
+
+`token_counts(texts, version="3.0", threads=1)` counts on the calling thread by default. Pass `threads=0` to use every core, or a number to cap the worker threads; the counts do not depend on `threads`:
+
+```python
+import ctok_rs
+
+counts = ctok_rs.token_counts(documents, "4.8", threads=0)
+```
+
+Batches under 64 KiB of UTF-8 always stay on the calling thread, a single text is never split, and a negative or non-`int` `threads` raises `ValueError` or `TypeError`. In Rust the same is `TokenCounter::count_batch_threads(&texts, threads)` and `token_counts_threads(&texts, version, threads)`; `count_batch` stays serial.
+
+### Memory of a loaded vocabulary
+
+`ctok_rs.memory_bytes(version="3.0")` returns the heap bytes the loaded vocabulary holds (trie, character sets and caches; the embedded pieces and the shared Unicode tables are not included). It loads the vocabulary if needed.
 
 ## Drop-in compatibility import (`ctok_rs.compat`)
 
@@ -88,7 +104,7 @@ Add `ctok-rs` as a git dependency in `Cargo.toml`:
 
 ```toml
 [dependencies]
-ctok-rs = { git = "https://github.com/StevenTran0410/ctok-rs", tag = "v0.1.2" }
+ctok-rs = { git = "https://github.com/StevenTran0410/ctok-rs", tag = "v0.1.3" }
 ```
 
 Use `token_count` for one-shot calls backed by a process-wide vocabulary cache, or construct a `TokenCounter` (`Send + Sync`) directly:
@@ -108,11 +124,11 @@ fn main() -> Result<(), ctok_rs::Error> {
 }
 ```
 
-`token_counts(&texts, version)` is also available for batch counting against the process-wide cache.
+`token_counts(&texts, version)` is also available for batch counting against the process-wide cache, and `memory_bytes(version)` reports the heap held by a loaded vocabulary.
 
 ## What the count includes
 
-Per [upstream `ctok`](https://github.com/sanderland/ctok), each count models one user message: it normalizes the text, finds a minimum-cost tiling over the family's vocabulary plus UTF-8 byte fallback, prices any normalized trailing-newline run against the message frame, and adds the fixed per-message frame overhead (`v3`: 7 tokens, `v4.7`: 11 tokens, `v4.8`: 6 tokens). Because of the frame, even an empty string `""` has a non-zero count (`ctok-rs` 0.1.1 returns `8` for `"3.0"`, `12` for `"4.7"` and `6` for `"4.8"`; the trailing-newline frame tail is counted on top of the fixed overhead).
+Per [upstream `ctok`](https://github.com/sanderland/ctok), each count models one user message: it normalizes the text, finds a minimum-cost tiling over the family's vocabulary plus UTF-8 byte fallback, prices any normalized trailing-newline run against the message frame, and adds the fixed per-message frame overhead (`v3`: 7 tokens, `v4.7`: 11 tokens, `v4.8`: 6 tokens). Because of the frame, even an empty string `""` has a non-zero count (`ctok-rs` returns `8` for `"3.0"`, `12` for `"4.7"` and `6` for `"4.8"`; the trailing-newline frame tail is counted on top of the fixed overhead).
 
 ## Limitations
 
