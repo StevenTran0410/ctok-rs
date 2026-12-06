@@ -1,12 +1,14 @@
 <h1 align="center">ctok-rs</h1>
 
-<p align="center">Offline Claude tokenizer and token counter for Python and Rust: no Anthropic API key, exact same counts as ctok.</p>
+<p align="center">Offline Claude tokenizer and token counter for Python and Rust: no Anthropic API key, exact same counts as ctok, about 40-100x faster.</p>
 
 <p align="center">
   <a href="https://github.com/StevenTran0410/ctok-rs/actions/workflows/ci.yml"><img src="https://github.com/StevenTran0410/ctok-rs/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://pypi.org/project/ctok-rs/"><img src="https://img.shields.io/pypi/v/ctok-rs?label=pypi&cacheSeconds=3600" alt="PyPI"></a>
   <a href="https://pypi.org/project/ctok-rs/"><img src="https://img.shields.io/pypi/pyversions/ctok-rs?label=python&cacheSeconds=3600" alt="Python"></a>
   <a href="https://github.com/StevenTran0410/ctok-rs/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
+  <a href="https://deepwiki.com/StevenTran0410/ctok-rs"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
+  <a href="https://context7.com/steventran0410/ctok-rs"><img src="https://img.shields.io/badge/Context7-docs-0f766e" alt="Context7 docs"></a>
 </p>
 
 <p align="center">

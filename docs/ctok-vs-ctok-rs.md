@@ -8,7 +8,7 @@
 |---|---|---|
 | Language | Pure Python | Rust core with PyO3/maturin Python bindings |
 | Install (Python) | On PyPI (`pip install ctok` or `uvx ctok`) | On PyPI (`pip install ctok-rs`); `abi3` wheels for Linux `manylinux`/`musllinux` `x86_64` + `aarch64`, Windows `x64`, and macOS `x86_64` + `arm64`; Python >= 3.10; zero runtime dependencies |
-| Rust crate | Not available | `ctok-rs` crate (`ctok_rs`), installed as a git dependency in `Cargo.toml` (`ctok-rs = { git = "https://github.com/StevenTran0410/ctok-rs", tag = "v0.1.1" }`) |
+| Rust crate | Not available | `ctok-rs` crate (`ctok_rs`), installed as a git dependency in `Cargo.toml` (`ctok-rs = { git = "https://github.com/StevenTran0410/ctok-rs", tag = "v0.1.2" }`) |
 | API surface | Counting (`token_count`, `normalize`, `marked_stream`), inspection (`tokenize`, `pieces`, `witness`), and the `ctok` CLI | Counting only: `token_count`, `token_counts`, `normalize`, `marked_stream` in Python; `token_count`, `token_counts`, `counter`, `TokenCounter`, `Family`, `unicode_provenance` in Rust (`tokenize`, `pieces`, `witness`, and the CLI are not ported) |
 | `compat` module | Direct `ctok` module | `ctok_rs.compat` mirrors `ctok`'s signatures for `token_count`, `normalize`, and `marked_stream` (running them in Rust), and exposes `tokenize`, `pieces`, and `witness` by lazily delegating to upstream `ctok` if installed (raising `ImportError` otherwise) |
 | Unicode tables | Uses host Python's `regex` and `unicodedata` at runtime | Uses frozen Unicode and NFC tables (`data/unicode_tables.bin`) built from Python 3.12, `unicodedata` 15.0.0, and `regex` 2026.5.9 (`UNICODE_PROVENANCE`); no host `regex` or `unicodedata` dependency |
@@ -44,7 +44,7 @@ ctok_rs.token_counts(["", "hello, world"], "4.8")  # [6, 10]
 token_count("hello, world", "4.7")  # 15
 ```
 
-Or in Rust (with `ctok-rs = { git = "https://github.com/StevenTran0410/ctok-rs", tag = "v0.1.1" }` in `Cargo.toml`):
+Or in Rust (with `ctok-rs = { git = "https://github.com/StevenTran0410/ctok-rs", tag = "v0.1.2" }` in `Cargo.toml`):
 
 ```rust
 use ctok_rs::{token_count, Family, TokenCounter};

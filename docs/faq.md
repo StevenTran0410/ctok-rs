@@ -37,7 +37,7 @@ No. `ctok-rs` is an unofficial Rust port of [sanderland/ctok](https://github.com
 
 ## Is it Rust or Python?
 
-Both. The core counter is written in Rust (`ctok-rs` crate) and packaged as a CPython extension module (`ctok_rs` on PyPI) via PyO3 with `abi3` wheels for Python >= 3.10 and zero runtime Python dependencies. In Rust projects, you can add `ctok-rs` as a git dependency in `Cargo.toml` (`ctok-rs = { git = "https://github.com/StevenTran0410/ctok-rs", tag = "v0.1.1" }`).
+Both. The core counter is written in Rust (`ctok-rs` crate) and packaged as a CPython extension module (`ctok_rs` on PyPI) via PyO3 with `abi3` wheels for Python >= 3.10 and zero runtime Python dependencies. In Rust projects, you can add `ctok-rs` as a git dependency in `Cargo.toml` (`ctok-rs = { git = "https://github.com/StevenTran0410/ctok-rs", tag = "v0.1.2" }`).
 
 ## Does it send data anywhere?
 
