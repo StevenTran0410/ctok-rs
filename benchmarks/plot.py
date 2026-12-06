@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
 import re
 from typing import Any
@@ -332,10 +333,12 @@ def plot_throughput(bench: dict[str, Any], theme: Theme, out_path: Path) -> None
             [1.70 / FIG_WIDTH_IN, 0.62 / height_in, 6.38 / FIG_WIDTH_IN, 2.08 / height_in]
         )
         style_axes_clean(ax, theme)
-        ax.set_xlim(0, 22.5)
+        xmax = max(max(rs_vals), max(ct_vals)) * 1.15  # room for the value labels
+        tick_step = 5 if xmax <= 40 else 10
+        ax.set_xlim(0, xmax)
         ax.set_ylim(-0.6, len(CORPUS_ORDER) - 0.4)
         ax.invert_yaxis()
-        ax.set_xticks([0, 5, 10, 15, 20])
+        ax.set_xticks(list(range(0, int(xmax) + 1, tick_step)))
         ax.set_yticks(range(len(CORPUS_ORDER)))
         ax.set_yticklabels(labels)
         ax.set_xlabel("million characters per second", fontsize=9.5, color=theme.ink2, labelpad=6)
@@ -417,10 +420,13 @@ def plot_speedup(bench: dict[str, Any], theme: Theme, out_path: Path) -> None:
         )
         style_axes_clean(ax, theme)
         # Dot plot: a non-zero baseline is fine and keeps the overlapping dots apart.
-        ax.set_xlim(22, 66)
+        lo = max(0, int(math.floor((min_pt[2] - 6) / 10.0)) * 10)
+        hi = int(math.ceil((max_pt[2] + 5) / 10.0)) * 10
+        step = 10 if hi - lo <= 80 else 20
+        ax.set_xlim(lo, hi)
         ax.set_ylim(-0.6, len(CORPUS_ORDER) - 0.4)
         ax.invert_yaxis()
-        ticks = list(range(30, 61, 10))
+        ticks = list(range(lo + step, hi, step))
         ax.set_xticks(ticks)
         ax.set_xticklabels([f"{t}\u00d7" for t in ticks])
         ax.set_yticks(range(len(CORPUS_ORDER)))
@@ -470,8 +476,8 @@ def plot_speedup(bench: dict[str, Any], theme: Theme, out_path: Path) -> None:
             va="center",
             ha=min_ha,
         )
-        max_x_off = 1.8 if max_pt[2] < 62 else -1.8
-        max_ha = "left" if max_pt[2] < 62 else "right"
+        max_x_off = 1.8 if max_pt[2] + 8 < hi else -1.8  # right of the dot while the axis has room
+        max_ha = "left" if max_pt[2] + 8 < hi else "right"
         ax.text(
             max_pt[2] + max_x_off,
             max_pt[0],
