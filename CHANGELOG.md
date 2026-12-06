@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Rust crate is published on [crates.io](https://crates.io/crates/ctok-rs) (`cargo add ctok-rs`); before, it was a git dependency only.
 - `token_counts(texts, version, threads=N)` (Python) and `TokenCounter::count_batch_threads` / `token_counts_threads` (Rust) count a batch on several threads: `1` (the default) is the calling thread, `0` uses every core, and batches under 64 KiB stay serial. Counts do not depend on `threads`. On version 3.0, 8 threads are 3.3x to 5.9x faster than 1 thread on the multi-text corpora; a batch of one text does not speed up.
 - `memory_bytes(version)` (Python) and `TokenCounter::memory_bytes` / `memory_bytes` (Rust): heap bytes held by a loaded vocabulary.
 - Free-threaded Python 3.14t: the module declares `gil_used = false`, `cp314t` wheels are built for Linux `manylinux`, Windows and macOS, and a test checks that counting on Python threads uses more than 1.3 CPU seconds per wall second. pyo3 is bumped from 0.23 to 0.29.

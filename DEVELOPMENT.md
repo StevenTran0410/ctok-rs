@@ -31,5 +31,6 @@ Measured and dropped, so they are not tried again without a new idea:
 2. Run the checks from CONTRIBUTING.md and the parity tools: `python tools/parity_report.py` and `python tools/fuzz_parity.py --all-codepoints`.
 3. Run the release workflow by hand (Actions, Release, Run workflow) with `dry_run` ticked: it builds every wheel and the sdist, installs each into a fresh environment on its own platform and runs the test suite there, and publishes nothing.
 4. Tag `vX.Y.Z` and push the tag. The gate job checks that the tag equals the version in `Cargo.toml` and that the tests pass; only then are the wheels built, tested and published.
+5. Publish the Rust crate from the tagged commit: `cargo publish` (check first with `cargo publish --dry-run`).
 
 `bench.yml` (manual) runs the benchmark three times on one pinned CPU of a GitHub runner and writes the machine and the results to the job summary; those numbers show trends, not the figures in the README, which come from a dedicated machine.

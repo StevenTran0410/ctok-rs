@@ -6,6 +6,8 @@
   <a href="https://github.com/StevenTran0410/ctok-rs/actions/workflows/ci.yml"><img src="https://github.com/StevenTran0410/ctok-rs/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://pypi.org/project/ctok-rs/"><img src="https://img.shields.io/pypi/v/ctok-rs?label=pypi&cacheSeconds=3600" alt="PyPI"></a>
   <a href="https://pypi.org/project/ctok-rs/"><img src="https://img.shields.io/pypi/pyversions/ctok-rs?label=python&cacheSeconds=3600" alt="Python"></a>
+  <a href="https://crates.io/crates/ctok-rs"><img src="https://img.shields.io/crates/v/ctok-rs?label=crates.io&cacheSeconds=3600" alt="crates.io"></a>
+  <a href="https://docs.rs/ctok-rs"><img src="https://img.shields.io/docsrs/ctok-rs?label=docs.rs&cacheSeconds=3600" alt="docs.rs"></a>
   <a href="https://github.com/StevenTran0410/ctok-rs/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
   <a href="https://deepwiki.com/StevenTran0410/ctok-rs"><img src="https://img.shields.io/badge/Ask-DeepWiki-4f46e5" alt="Ask DeepWiki"></a>
   <a href="https://context7.com/steventran0410/ctok-rs"><img src="https://img.shields.io/badge/Context7-docs-0f766e" alt="Context7 docs"></a>
@@ -90,10 +92,10 @@ token_count("hello, world", "4.8")  # 10
 
 ### Use from Rust
 
-Optional: add the crate as a git dependency in `Cargo.toml`.
+Optional: add the crate from [crates.io](https://crates.io/crates/ctok-rs) (`cargo add ctok-rs`), or in `Cargo.toml`:
 
 ```toml
-ctok-rs = { git = "https://github.com/StevenTran0410/ctok-rs", tag = "v0.1.3" }
+ctok-rs = "0.1.3"
 ```
 
 ```rust

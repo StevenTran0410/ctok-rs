@@ -104,7 +104,7 @@ Add `ctok-rs` as a git dependency in `Cargo.toml`:
 
 ```toml
 [dependencies]
-ctok-rs = { git = "https://github.com/StevenTran0410/ctok-rs", tag = "v0.1.3" }
+ctok-rs = "0.1.3"
 ```
 
 Use `token_count` for one-shot calls backed by a process-wide vocabulary cache, or construct a `TokenCounter` (`Send + Sync`) directly:
