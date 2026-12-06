@@ -1,6 +1,6 @@
 <h1 align="center">ctok-rs</h1>
 
-<p align="center">Exact Rust port of ctok: the same Claude token counts, about 30-60x faster, no worker pool.</p>
+<p align="center">Offline Claude tokenizer and token counter for Python and Rust: no Anthropic API key, exact same counts as ctok.</p>
 
 <p align="center">
   <a href="https://github.com/StevenTran0410/ctok-rs/actions/workflows/ci.yml"><img src="https://github.com/StevenTran0410/ctok-rs/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -14,12 +14,16 @@
   <a href="#quick-start">Quick start</a> &middot;
   <a href="#performance">Performance</a> &middot;
   <a href="#accuracy">Accuracy</a> &middot;
-  <a href="#how-it-works">How it works</a>
+  <a href="#how-it-works">How it works</a> &middot;
+  <a href="#faq">FAQ</a> &middot;
+  <a href="#documentation">Docs</a>
 </p>
 
 > **Unofficial Rust port of [sanderland/ctok](https://github.com/sanderland/ctok) by Sander Land. Not affiliated with, endorsed by, or supported by the ctok author or Anthropic.**
 >
 > Guarantee: for every input string, `ctok_rs.token_count(text, v) == ctok.token_count(text, v)` for `ctok` 1.4.0.
+
+`ctok-rs` is an offline Claude token counter and tokenizer for Python and Rust: you give it text and a Claude version, and it returns the token count without calling the Anthropic API, needing an API key, or touching the network. It is a Rust port of [ctok](https://github.com/sanderland/ctok) and returns exactly the same counts as `ctok` 1.4.0 for every input. It supports the three counting families `ctok` defines: `v3` (Claude 3 through Opus 4.6), `v4.7` (Opus 4.7), and `v4.8` (Opus 4.8, Sonnet 5, and Fable 5); see [Supported versions](#supported-versions).
 
 ## Why
 
@@ -268,6 +272,26 @@ Differences from upstream's implementation:
 - **Frozen Unicode tables**: Unicode properties are frozen at Python 3.12 / Unicode 15.0.0 + `regex` 2026.5.9; codepoints assigned in newer Unicode versions follow that snapshot, whereas running upstream on a different Python/`regex` version may differ on newly assigned characters.
 - **Unofficial reconstruction**: not Anthropic's tokenizer; counts for Claude models newer than upstream's tables follow upstream's families.
 - **Input types**: accepts text only (`str` in Python, with lone surrogates folded to `U+FFFD` as in `ctok`; `&str` in Rust); version strings use ASCII-digit dotted components.
+
+## FAQ
+
+**Can I count Claude tokens without an API key?** Yes. `ctok_rs.token_count(text, "4.8")` runs locally and never contacts any server. See [Count Claude tokens offline in Python](https://github.com/StevenTran0410/ctok-rs/blob/main/docs/count-claude-tokens-offline.md).
+
+**Is it exact?** It is exact relative to `ctok` 1.4.0 (zero mismatches on every parity check). Relative to the real Claude tokenizer it is as accurate as upstream `ctok` and no more; see [Accuracy](https://github.com/StevenTran0410/ctok-rs/blob/main/docs/accuracy.md).
+
+**Is it official?** No. It is an unofficial port of `ctok` and is not affiliated with Anthropic or the `ctok` author.
+
+**How is it different from `ctok`?** Same counts, implemented in Rust, counting only. See [ctok vs ctok-rs](https://github.com/StevenTran0410/ctok-rs/blob/main/docs/ctok-vs-ctok-rs.md).
+
+More answers are in the [full FAQ](https://github.com/StevenTran0410/ctok-rs/blob/main/docs/faq.md).
+
+## Documentation
+
+- [Count Claude tokens offline in Python](https://github.com/StevenTran0410/ctok-rs/blob/main/docs/count-claude-tokens-offline.md)
+- [How accurate is offline Claude token counting?](https://github.com/StevenTran0410/ctok-rs/blob/main/docs/accuracy.md)
+- [ctok vs ctok-rs](https://github.com/StevenTran0410/ctok-rs/blob/main/docs/ctok-vs-ctok-rs.md)
+- [FAQ](https://github.com/StevenTran0410/ctok-rs/blob/main/docs/faq.md)
+- [llms.txt](https://github.com/StevenTran0410/ctok-rs/blob/main/llms.txt) (machine-readable project summary)
 
 ## Contributing
 
