@@ -20,3 +20,5 @@ Common options:
 - `--skip-ctok`: benchmark `ctok-rs` only.
 
 Set `CTOK_FIXTURES_DIR` to a pre-downloaded fixture directory to skip network fetches.
+
+`python benchmarks/combine_runs.py run1.json run2.json run3.json --out OUT.json` merges several `--json` runs into per-cell medians (the README tables are the median of three runs).

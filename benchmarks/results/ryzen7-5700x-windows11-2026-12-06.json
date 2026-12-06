@@ -1,0 +1,290 @@
+{
+  "hardware": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "cpu_model": "AMD Ryzen 7 5700X 8-Core Processor",
+    "logical_cpus": 16,
+    "total_ram_gib": 47.9,
+    "python_version": "3.12.10",
+    "ctok_rs_version": "0.1.2",
+    "ctok_version": "1.4.0",
+    "date_utc": "2026-12-06T06:05:20Z"
+  },
+  "config": {
+    "versions": [
+      "3.0",
+      "4.7",
+      "4.8"
+    ],
+    "repeat": 5,
+    "ctok_repeat": 2,
+    "synthetic_chars": 2000000,
+    "ctok_synthetic_chars": 500000,
+    "seed": 42,
+    "largest_dataset": "udhr",
+    "probe_version": "3.0",
+    "runs": 3,
+    "statistic": "median over runs (each run is best-of-N)"
+  },
+  "results": {
+    "3.0": [
+      {
+        "dataset": "udhr",
+        "chars": 5041903,
+        "ctok_chars": 5041903,
+        "ctok_rs_batch_seconds": 0.23720129999856,
+        "ctok_rs_batch_chars_per_sec": 21255798.345247723,
+        "ctok_rs_loop_seconds": 0.2685563999984879,
+        "ctok_rs_loop_chars_per_sec": 18774093.635558072,
+        "ctok_seconds": 18.682220799993956,
+        "ctok_chars_per_sec": 269877.06943286053,
+        "speedup": 78.7610388311842
+      },
+      {
+        "dataset": "rosetta",
+        "chars": 1328822,
+        "ctok_chars": 1328822,
+        "ctok_rs_batch_seconds": 0.06641929999750573,
+        "ctok_rs_batch_chars_per_sec": 20006564.357798137,
+        "ctok_rs_loop_seconds": 0.07110040000407025,
+        "ctok_rs_loop_chars_per_sec": 18689374.46095844,
+        "ctok_seconds": 5.01129610001226,
+        "ctok_chars_per_sec": 265165.33317533345,
+        "speedup": 75.449396488678
+      },
+      {
+        "dataset": "rosetta_holdout",
+        "chars": 197458,
+        "ctok_chars": 197458,
+        "ctok_rs_batch_seconds": 0.009653000000980683,
+        "ctok_rs_batch_chars_per_sec": 20455609.652951367,
+        "ctok_rs_loop_seconds": 0.010189200009335764,
+        "ctok_rs_loop_chars_per_sec": 19379146.529568646,
+        "ctok_seconds": 0.7204698999994434,
+        "ctok_chars_per_sec": 274068.354556037,
+        "speedup": 74.63689007834336
+      },
+      {
+        "dataset": "multipl_e",
+        "chars": 457800,
+        "ctok_chars": 457800,
+        "ctok_rs_batch_seconds": 0.017332100003841333,
+        "ctok_rs_batch_chars_per_sec": 26413417.8719565,
+        "ctok_rs_loop_seconds": 0.015604999993229285,
+        "ctok_rs_loop_chars_per_sec": 29336751.05406157,
+        "ctok_seconds": 1.4491494000103557,
+        "ctok_chars_per_sec": 315909.4569522842,
+        "speedup": 83.61072228346129
+      },
+      {
+        "dataset": "synthetic",
+        "chars": 2000000,
+        "ctok_chars": 500000,
+        "ctok_rs_batch_seconds": 0.14403039999888279,
+        "ctok_rs_batch_chars_per_sec": 13885957.409099145,
+        "ctok_rs_loop_seconds": 0.1363662999938242,
+        "ctok_rs_loop_chars_per_sec": 14666380.184037965,
+        "ctok_seconds": 1.883915700003854,
+        "ctok_chars_per_sec": 265404.65690634516,
+        "speedup": 52.31994634517344
+      }
+    ],
+    "4.7": [
+      {
+        "dataset": "udhr",
+        "chars": 5041903,
+        "ctok_chars": 5041903,
+        "ctok_rs_batch_seconds": 0.2431356000015512,
+        "ctok_rs_batch_chars_per_sec": 20737000.25815978,
+        "ctok_rs_loop_seconds": 0.2429167999944184,
+        "ctok_rs_loop_chars_per_sec": 20755678.487926114,
+        "ctok_seconds": 15.110342700005276,
+        "ctok_chars_per_sec": 333672.3130705857,
+        "speedup": 62.147800239491346
+      },
+      {
+        "dataset": "rosetta",
+        "chars": 1328822,
+        "ctok_chars": 1328822,
+        "ctok_rs_batch_seconds": 0.05511390000174288,
+        "ctok_rs_batch_chars_per_sec": 24110469.408950888,
+        "ctok_rs_loop_seconds": 0.053488699995796196,
+        "ctok_rs_loop_chars_per_sec": 24843041.616349533,
+        "ctok_seconds": 3.865129600002547,
+        "ctok_chars_per_sec": 343797.5275134693,
+        "speedup": 70.12985108802532
+      },
+      {
+        "dataset": "rosetta_holdout",
+        "chars": 197458,
+        "ctok_chars": 197458,
+        "ctok_rs_batch_seconds": 0.00794879999011755,
+        "ctok_rs_batch_chars_per_sec": 24841233.92782461,
+        "ctok_rs_loop_seconds": 0.007783099994412623,
+        "ctok_rs_loop_chars_per_sec": 25370096.766295213,
+        "ctok_seconds": 0.5405596999917179,
+        "ctok_chars_per_sec": 365284.3525017224,
+        "speedup": 68.00519583632446
+      },
+      {
+        "dataset": "multipl_e",
+        "chars": 457800,
+        "ctok_chars": 457800,
+        "ctok_rs_batch_seconds": 0.012597799999639392,
+        "ctok_rs_batch_chars_per_sec": 36339678.35757866,
+        "ctok_rs_loop_seconds": 0.012251700012711808,
+        "ctok_rs_loop_chars_per_sec": 37366243.0132151,
+        "ctok_seconds": 1.1750099999917438,
+        "ctok_chars_per_sec": 389613.70541801065,
+        "speedup": 93.27104732773803
+      },
+      {
+        "dataset": "synthetic",
+        "chars": 2000000,
+        "ctok_chars": 500000,
+        "ctok_rs_batch_seconds": 0.12944770000467543,
+        "ctok_rs_batch_chars_per_sec": 15450255.199032223,
+        "ctok_rs_loop_seconds": 0.13611900000250898,
+        "ctok_rs_loop_chars_per_sec": 14693025.954959525,
+        "ctok_seconds": 1.34484550000343,
+        "ctok_chars_per_sec": 371789.91936153616,
+        "speedup": 41.55641235664616
+      }
+    ],
+    "4.8": [
+      {
+        "dataset": "udhr",
+        "chars": 5041903,
+        "ctok_chars": 5041903,
+        "ctok_rs_batch_seconds": 0.22316239999781828,
+        "ctok_rs_batch_chars_per_sec": 22592977.132569335,
+        "ctok_rs_loop_seconds": 0.21486009999352973,
+        "ctok_rs_loop_chars_per_sec": 23465980.887804814,
+        "ctok_seconds": 14.705975699995179,
+        "ctok_chars_per_sec": 342847.22774304956,
+        "speedup": 65.898089015618
+      },
+      {
+        "dataset": "rosetta",
+        "chars": 1328822,
+        "ctok_chars": 1328822,
+        "ctok_rs_batch_seconds": 0.0569726000103401,
+        "ctok_rs_batch_chars_per_sec": 23323878.49174566,
+        "ctok_rs_loop_seconds": 0.06055680000281427,
+        "ctok_rs_loop_chars_per_sec": 21943398.59335773,
+        "ctok_seconds": 4.0076081000006525,
+        "ctok_chars_per_sec": 331574.83637179586,
+        "speedup": 70.34272789504607
+      },
+      {
+        "dataset": "rosetta_holdout",
+        "chars": 197458,
+        "ctok_chars": 197458,
+        "ctok_rs_batch_seconds": 0.009164100003545173,
+        "ctok_rs_batch_chars_per_sec": 21546905.852578267,
+        "ctok_rs_loop_seconds": 0.008295399995404296,
+        "ctok_rs_loop_chars_per_sec": 23803312.692503434,
+        "ctok_seconds": 0.6286933000083081,
+        "ctok_chars_per_sec": 314076.83205370663,
+        "speedup": 68.603932711897
+      },
+      {
+        "dataset": "multipl_e",
+        "chars": 457800,
+        "ctok_chars": 457800,
+        "ctok_rs_batch_seconds": 0.012955099999089725,
+        "ctok_rs_batch_chars_per_sec": 35337434.68071777,
+        "ctok_rs_loop_seconds": 0.013425700002699159,
+        "ctok_rs_loop_chars_per_sec": 34098780.689868085,
+        "ctok_seconds": 1.29593510000268,
+        "ctok_chars_per_sec": 353258.4309191512,
+        "speedup": 100.03281333943677
+      },
+      {
+        "dataset": "synthetic",
+        "chars": 2000000,
+        "ctok_chars": 500000,
+        "ctok_rs_batch_seconds": 0.13317749999987427,
+        "ctok_rs_batch_chars_per_sec": 15017551.763637913,
+        "ctok_rs_loop_seconds": 0.12288399999670219,
+        "ctok_rs_loop_chars_per_sec": 16275511.865284933,
+        "ctok_seconds": 1.29821290000109,
+        "ctok_chars_per_sec": 385144.84026432043,
+        "speedup": 38.99195885197772
+      }
+    ]
+  },
+  "summary": {
+    "ctok_rs": {
+      "cold_start_seconds": 0.028557499987073243,
+      "idle_rss_mib": 29.421875,
+      "peak_rss_mib": 59.87890625
+    },
+    "ctok": {
+      "cold_start_seconds": 0.36240209999959916,
+      "idle_rss_mib": 29.42578125,
+      "peak_rss_mib": 95.484375
+    }
+  },
+  "spread": {
+    "3.0/udhr": [
+      17410781.838858493,
+      22008278.79876266
+    ],
+    "3.0/rosetta": [
+      16769522.576952334,
+      22812199.03469768
+    ],
+    "3.0/rosetta_holdout": [
+      18441092.69581566,
+      21444644.787859544
+    ],
+    "3.0/multipl_e": [
+      21699150.6200566,
+      32604050.927218694
+    ],
+    "3.0/synthetic": [
+      12795062.130155606,
+      15513641.143665673
+    ],
+    "4.7/udhr": [
+      20465964.83541312,
+      21084915.46448167
+    ],
+    "4.7/rosetta": [
+      23479079.789704952,
+      27216016.38208956
+    ],
+    "4.7/rosetta_holdout": [
+      23536886.279201478,
+      27806286.215759978
+    ],
+    "4.7/multipl_e": [
+      32485595.07099193,
+      37263137.34862647
+    ],
+    "4.7/synthetic": [
+      7799822.2419120455,
+      19151456.420847
+    ],
+    "4.8/udhr": [
+      20869244.34260074,
+      26812557.36747963
+    ],
+    "4.8/rosetta": [
+      19369001.94801745,
+      24583504.459091596
+    ],
+    "4.8/rosetta_holdout": [
+      16251820.99086048,
+      25505438.011580892
+    ],
+    "4.8/multipl_e": [
+      21058151.41380373,
+      39371500.795133255
+    ],
+    "4.8/synthetic": [
+      14045160.810581932,
+      19078690.05914856
+    ]
+  }
+}

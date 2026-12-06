@@ -1,5 +1,5 @@
 {
-  "_comment": "Parity numbers for ctok-rs 0.1.0 vs ctok 1.4.0, copied from the README tables (tools/parity_report.py output).",
+  "_comment": "Parity numbers for ctok-rs 0.1.2 vs ctok 1.4.0, copied from the README tables (tools/parity_report.py output).",
   "versions": ["v3", "v4.7", "v4.8"],
   "mismatches": [
     {"dataset": "UDHR (501 languages)", "texts": 501, "v3": 0, "v4.7": 0, "v4.8": 0},

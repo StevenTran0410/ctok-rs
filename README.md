@@ -24,8 +24,8 @@
 ## Why
 
 - **Exact**: reconstructs Claude token counts offline with no API calls or network access, guaranteed to match `ctok` 1.4.0 on every input string.
-- **Fast**: compiles the counting pipeline to Rust for about 30-60x higher throughput on a single thread (versus roughly 0.3-0.5 M characters per second in pure Python `ctok`), eliminating the need for process worker pools.
-- **Light**: zero runtime dependencies, embedded vocabularies, frozen Unicode tables (no host `regex` or `unicodedata` dependency), and 8.7x faster cold start (39 ms vs. 339 ms).
+- **Fast**: compiles the counting pipeline to Rust for about 40-100x higher throughput on a single thread (versus roughly 0.3-0.4 M characters per second in pure Python `ctok`), eliminating the need for process worker pools.
+- **Light**: zero runtime dependencies, embedded vocabularies, frozen Unicode tables (no host `regex` or `unicodedata` dependency), and 12.7x faster cold start (29 ms vs. 362 ms).
 
 Only counting is ported; `tokenize()`, `pieces()`, `witness()`, and the `ctok` CLI are not part of `ctok-rs`.
 
@@ -81,7 +81,7 @@ token_count("hello, world", "4.8")  # 10
 Optional: add the crate as a git dependency in `Cargo.toml`.
 
 ```toml
-ctok-rs = { git = "https://github.com/StevenTran0410/ctok-rs", tag = "v0.1.1" }
+ctok-rs = { git = "https://github.com/StevenTran0410/ctok-rs", tag = "v0.1.2" }
 ```
 
 ```rust
@@ -101,11 +101,11 @@ fn main() -> Result<(), ctok_rs::Error> {
 
 ## Performance
 
-Measured on AMD Ryzen 7 5700X 8-Core Processor (16 logical CPUs), 47.9 GiB RAM, Windows 11, Python 3.12.10, `ctok-rs` 0.1.0 (release build) against `ctok` 1.4.0, 2026-12-05; all counting is single-threaded. The machine was a normal desktop with unrelated background load (roughly 45-55% CPU in total during the run).
+Measured on AMD Ryzen 7 5700X 8-Core Processor (16 logical CPUs), 47.9 GiB RAM, Windows 11, Python 3.12.10, `ctok-rs` 0.1.2 (release build) against `ctok` 1.4.0, 2026-12-06; all counting is single-threaded. Every figure is the median of three full runs of `benchmarks/bench.py` (each run is best-of-5 for `ctok-rs`, best-of-2 for `ctok`). The machine was a normal desktop with unrelated background load (roughly 50% CPU in total during the runs), so absolute numbers vary by about 10-20% from run to run; the ratios between libraries are steadier.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/throughput-dark.svg">
-  <img src="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/throughput-light.svg" alt="Horizontal bar chart of single-threaded throughput on version 3.0 across five corpora: ctok-rs counts 11.5 to 18.3 million characters per second, ctok 0.32 to 0.40 million. Other versions are in the table below." width="100%">
+  <img src="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/throughput-light.svg" alt="Horizontal bar chart of single-threaded throughput on version 3.0 across five corpora: ctok-rs counts 13.9 to 26.4 million characters per second, ctok 0.27 to 0.32 million. Other versions are in the table below." width="100%">
 </picture>
 
 <details>
@@ -113,34 +113,34 @@ Measured on AMD Ryzen 7 5700X 8-Core Processor (16 logical CPUs), 47.9 GiB RAM, 
 
 | Version | Dataset | Characters | ctok-rs (chars/s) | ctok (chars/s) | Speedup |
 |---|---|---:|---:|---:|---:|
-| 3.0 | UDHR | 5,041,903 | 14,679,559 | 316,732 | 46.3x |
-| 3.0 | Rosetta Code | 1,328,822 | 12,730,375 | 320,934 | 39.7x |
-| 3.0 | Rosetta Code held-out | 197,458 | 15,478,525 | 349,300 | 44.3x |
-| 3.0 | MultiPL-E | 457,800 | 18,293,560 | 395,516 | 46.3x |
-| 3.0 | synthetic text | 2,000,000 | 11,481,616 | 357,960 | 32.1x |
-| 4.7 | UDHR | 5,041,903 | 18,496,518 | 411,362 | 45.0x |
-| 4.7 | Rosetta Code | 1,328,822 | 17,007,898 | 397,068 | 42.8x |
-| 4.7 | Rosetta Code held-out | 197,458 | 17,738,191 | 403,573 | 44.0x |
-| 4.7 | MultiPL-E | 457,800 | 25,185,397 | 472,405 | 53.3x |
-| 4.7 | synthetic text | 2,000,000 | 13,481,022 | 428,049 | 31.5x |
-| 4.8 | UDHR | 5,041,903 | 17,660,821 | 401,096 | 44.0x |
-| 4.8 | Rosetta Code | 1,328,822 | 18,405,808 | 396,761 | 46.4x |
-| 4.8 | Rosetta Code held-out | 197,458 | 19,400,281 | 398,975 | 48.6x |
-| 4.8 | MultiPL-E | 457,800 | 25,631,551 | 429,433 | 59.7x |
-| 4.8 | synthetic text | 2,000,000 | 12,700,251 | 433,077 | 29.3x |
+| 3.0 | UDHR | 5,041,903 | 21,255,798 | 269,877 | 78.8x |
+| 3.0 | Rosetta Code | 1,328,822 | 20,006,564 | 265,165 | 75.4x |
+| 3.0 | Rosetta Code held-out | 197,458 | 20,455,610 | 274,068 | 74.6x |
+| 3.0 | MultiPL-E | 457,800 | 26,413,418 | 315,909 | 83.6x |
+| 3.0 | synthetic text | 2,000,000 | 13,885,957 | 265,405 | 52.3x |
+| 4.7 | UDHR | 5,041,903 | 20,737,000 | 333,672 | 62.1x |
+| 4.7 | Rosetta Code | 1,328,822 | 24,110,469 | 343,798 | 70.1x |
+| 4.7 | Rosetta Code held-out | 197,458 | 24,841,234 | 365,284 | 68.0x |
+| 4.7 | MultiPL-E | 457,800 | 36,339,678 | 389,614 | 93.3x |
+| 4.7 | synthetic text | 2,000,000 | 15,450,255 | 371,790 | 41.6x |
+| 4.8 | UDHR | 5,041,903 | 22,592,977 | 342,847 | 65.9x |
+| 4.8 | Rosetta Code | 1,328,822 | 23,323,878 | 331,575 | 70.3x |
+| 4.8 | Rosetta Code held-out | 197,458 | 21,546,906 | 314,077 | 68.6x |
+| 4.8 | MultiPL-E | 457,800 | 35,337,435 | 353,258 | 100.0x |
+| 4.8 | synthetic text | 2,000,000 | 15,017,552 | 385,145 | 39.0x |
 
 </details>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/speedup-dark.svg">
-  <img src="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/speedup-light.svg" alt="Dot plot of ctok-rs speedup over ctok per corpus and version: 29.3x to 59.7x overall (32.1x to 46.3x on version 3.0, 31.5x to 53.3x on 4.7, 29.3x to 59.7x on 4.8)." width="100%">
+  <img src="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/speedup-light.svg" alt="Dot plot of ctok-rs speedup over ctok per corpus and version: 39.0x to 100.0x overall (52.3x to 83.6x on version 3.0, 41.6x to 93.3x on 4.7, 39.0x to 100.0x on 4.8)." width="100%">
 </picture>
 
-`ctok-rs` is 29x to 60x faster than `ctok` on every corpus and version (exact speedups are in the table under the throughput chart).
+`ctok-rs` is 39x to 100x faster than `ctok` on every corpus and version (exact speedups are in the table under the throughput chart).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/resources-dark.svg">
-  <img src="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/resources-light.svg" alt="Two bar charts: cold start is 39 ms for ctok-rs vs 339 ms for ctok, and peak memory on the UDHR corpus is 59.8 MiB vs 95.5 MiB. Idle memory is equal at 28.9 vs 29.0 MiB." width="100%">
+  <img src="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/resources-light.svg" alt="Two bar charts: cold start is 29 ms for ctok-rs vs 362 ms for ctok, and peak memory on the UDHR corpus is 59.9 MiB vs 95.5 MiB. Idle memory is equal at 29.4 vs 29.4 MiB." width="100%">
 </picture>
 
 <details>
@@ -148,16 +148,32 @@ Measured on AMD Ryzen 7 5700X 8-Core Processor (16 logical CPUs), 47.9 GiB RAM, 
 
 | | Cold start (import + first count, v3) | Idle RSS | Peak RSS on the UDHR corpus |
 |---|---:|---:|---:|
-| ctok-rs | 39 ms | 28.9 MiB | 59.8 MiB |
-| ctok | 339 ms | 29.0 MiB | 95.5 MiB |
+| ctok-rs | 29 ms | 29.4 MiB | 59.9 MiB |
+| ctok | 362 ms | 29.4 MiB | 95.5 MiB |
 
 </details>
 
 ### Methodology
 
-The synthetic text is 2,000,000 characters (deterministic mix of prose, code, JSON, numbers, URLs and several scripts); `ctok` counts a 500,000-character prefix of it because it is slow, so its figure is still characters per second. The upstream corpora are counted in full by both libraries. Throughput is single-threaded, best of N runs with warm vocabularies; cold-start load latency and peak RSS memory are measured separately.
+The synthetic text is 2,000,000 characters (deterministic mix of prose, code, JSON, numbers, URLs and several scripts); `ctok` counts a 500,000-character prefix of it because it is slow, so its figure is still characters per second. The upstream corpora are counted in full by both libraries. Throughput is single-threaded, best of N repetitions with warm vocabularies, and the table shows the median of three such runs; cold-start load latency and peak RSS memory are measured separately (median of the same three runs).
 
-Reproduce locally with `python benchmarks/bench.py`; raw results from the run above are in [benchmarks/results/ryzen7-5700x-windows11-2026-12-05.json](https://github.com/StevenTran0410/ctok-rs/blob/main/benchmarks/results/ryzen7-5700x-windows11-2026-12-05.json). Charts are generated by `python benchmarks/plot.py` from the committed JSON (needs `matplotlib`).
+<details>
+<summary>0.1.2 vs 0.1.1 (same machine, interleaved runs)</summary>
+
+| | 0.1.1 | 0.1.2 |
+|---|---:|---:|
+| Native single-thread throughput, geomean over 5 corpora x 3 versions (7 rounds x 7 passes, median) | 14.2 M chars/s | 21.2 M chars/s (1.49x) |
+| Throughput through Python `token_counts`, mean over the same 15 cells (2 passes x 7 runs, median) | 14.1 M chars/s | 21.3 M chars/s (1.50x) |
+| 64-character `token_count` call, median | about 5 us | about 2.8 us |
+| Peak working set, native, 2,000,000-character text | 81 MiB | 54 MiB |
+| Peak working set, native, all five corpora | 95 MiB | 68 MiB |
+| Python peak RSS on the UDHR corpus | 53.1 MiB | 53.0 MiB |
+| Vocabulary load, v3 / v4.7 / v4.8 (native, median) | 26 / 5.7 / 5.7 ms | 22 / 5.2 / 5.3 ms |
+| Wheel size | 684,511 bytes | 685,458 bytes |
+
+</details>
+
+Reproduce locally with `python benchmarks/bench.py`; the median of three runs is built with `python benchmarks/combine_runs.py run1.json run2.json run3.json --out ...`, and the combined results above are in [benchmarks/results/ryzen7-5700x-windows11-2026-12-06.json](https://github.com/StevenTran0410/ctok-rs/blob/main/benchmarks/results/ryzen7-5700x-windows11-2026-12-06.json). Charts are generated by `python benchmarks/plot.py` from the committed JSON (needs `matplotlib`).
 
 ## Accuracy
 

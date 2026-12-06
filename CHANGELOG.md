@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-06
+
+### Changed
+
+- Faster counting, identical counts (0 mismatches against ctok 1.4.0 on the corpora, the fuzz suites and every Unicode codepoint): about 1.5x single-threaded native throughput versus 0.1.1 (geomean over 5 corpora x 3 versions; 1.3x to 1.9x per cell), and a 64-character call is about 2x faster through Python.
+- Scratch buffers are reused per thread, capped at 65,536 elements so a very large text does not stay pinned in memory; the single-character vocabulary set is a bitmap, byte-floor membership uses packed integer keys, text normalization is a single pass, and the trie is one flat open-addressing table whose slots pack key, child id and terminal flag into a `u64`.
+- Per-character Unicode facts are carried as one `u16` instead of a 16-byte struct (lowercase mappings are looked up only for cased words); ASCII-only text takes an 8-byte-chunk fast path through normalization and the NFC check.
+- Peak memory while counting a 2,000,000-character text drops from 81 MiB to 54 MiB (native); Python peak RSS on the UDHR corpus is unchanged.
+- Texts of 2^32 characters or more are rejected with a panic instead of being counted (the DP indices are `u32`).
+
 ## [0.1.1] - 2026-12-06
 
 ### Changed
