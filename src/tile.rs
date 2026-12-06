@@ -21,13 +21,74 @@ fn is_ascii_digit_run(s: &[char]) -> bool {
     !s.is_empty() && s.iter().all(|c| c.is_ascii_digit())
 }
 
+const INF: u32 = u32::MAX / 2;
+
+/// The right-to-left DP over `text`. `best` starts as INF with `best[n] = 0` and `following` as 0, each `n + 1` long.
+fn dp_core(
+    text: &[char],
+    model: &Model,
+    unit: &dyn Fn(char) -> u32,
+    best: &mut [u32],
+    following: &mut [u32],
+) -> (u32, usize) {
+    let n = text.len();
+    let trie = &model.trie;
+
+    let digit_tie = |best: &[u32], following: &[u32], start: usize, cand: u32| -> bool {
+        if cand != best[start] {
+            return false;
+        }
+        let end = following[start] as usize;
+        end > start && is_ascii_digit_run(&text[start..end])
+    };
+
+    for end in (1..=n).rev() {
+        let start = end - 1;
+        let packed = trie.get(0, text[start]);
+        let step_cost = if (packed & 1) != 0 { 1 } else { unit(text[start]) };
+        let cand = best[end] + step_cost;
+        if cand < best[start] || digit_tie(best, following, start, cand) {
+            best[start] = cand;
+            following[start] = end as u32;
+        }
+        let mut node = packed >> 1;
+        if node == 0 {
+            continue;
+        }
+        let mut s = start;
+        while s > 0 {
+            s -= 1;
+            let packed = trie.get(node, text[s]);
+            node = packed >> 1;
+            if node == 0 {
+                break;
+            }
+            if (packed & 1) != 0 {
+                let cand = best[end] + 1;
+                // Endpoints decrease: prefer the longer tile except within an ASCII digit run.
+                if cand < best[s] || digit_tie(best, following, s, cand) {
+                    best[s] = cand;
+                    following[s] = end as u32;
+                }
+            }
+        }
+    }
+
+    let mut spans = 0usize;
+    let mut start = 0usize;
+    while start < n {
+        start = following[start] as usize;
+        spans += 1;
+    }
+    (best[0], spans)
+}
+
 fn dp_tile(text: &[char], model: &Model, unit: &dyn Fn(char) -> u32) -> (u32, usize) {
     let n = text.len();
     if n == 0 {
         return (0, 0);
     }
     assert!(n <= u32::MAX as usize, "text too long for u32 DP indices");
-    const INF: u32 = u32::MAX / 2;
     struct DpGuard<'a>(&'a mut (Vec<u32>, Vec<u32>));
     impl Drop for DpGuard<'_> {
         fn drop(&mut self) {
@@ -45,59 +106,94 @@ fn dp_tile(text: &[char], model: &Model, unit: &dyn Fn(char) -> u32) -> (u32, us
         // Storing u32 indices cuts DP following-array memory in half on 64-bit targets.
         following.clear();
         following.resize(n + 1, 0);
-        let trie = &model.trie;
-
-        let digit_tie = |best: &[u32], following: &[u32], start: usize, cand: u32| -> bool {
-            if cand != best[start] {
-                return false;
-            }
-            let end = following[start] as usize;
-            end > start && is_ascii_digit_run(&text[start..end])
-        };
-
-        for end in (1..=n).rev() {
-            let start = end - 1;
-            let packed = trie.get(0, text[start]);
-            let step_cost = if (packed & 1) != 0 { 1 } else { unit(text[start]) };
-            let cand = best[end] + step_cost;
-            if cand < best[start] || digit_tie(best, following, start, cand) {
-                best[start] = cand;
-                following[start] = end as u32;
-            }
-            let mut node = packed >> 1;
-            if node == 0 {
-                continue;
-            }
-            let mut s = start;
-            while s > 0 {
-                s -= 1;
-                let packed = trie.get(node, text[s]);
-                node = packed >> 1;
-                if node == 0 {
-                    break;
-                }
-                if (packed & 1) != 0 {
-                    let cand = best[end] + 1;
-                    // Endpoints decrease: prefer the longer tile except within an ASCII digit run.
-                    if cand < best[s] || digit_tie(best, following, s, cand) {
-                        best[s] = cand;
-                        following[s] = end as u32;
-                    }
-                }
-            }
-        }
-
-        let mut spans = 0usize;
-        let mut start = 0usize;
-        while start < n {
-            start = following[start] as usize;
-            spans += 1;
-        }
-        (best[0], spans)
+        dp_core(text, model, unit, best, following)
     })
 }
 
-/// The minimum tile count of `text` over the model's trie plus `unit(c)` for a character that is no piece.
+// A stream is cut wherever no piece can span two neighbouring characters (`Trie::pair_spans`); the
+// minimum cost of the whole is then the sum over the segments. Segments are short and repeat a lot, so
+// the cost of each segment of up to SEG_MAX characters is kept in a small direct-mapped per-thread cache.
+const SEG_MAX: usize = 12;
+const CACHE_BITS: u32 = 12;
+
+#[derive(Clone, Copy, Default)]
+struct SegEntry {
+    key: [u64; 4], // the characters, 21 bits each
+    model: u32,    // `Model::id`; 0 marks an empty slot
+    cost: u16,
+    len: u8,
+}
+
+thread_local! {
+    static SEG_CACHE: RefCell<Vec<SegEntry>> = const { RefCell::new(Vec::new()) };
+}
+
+#[inline]
+fn pack_segment(seg: &[char]) -> [u64; 4] {
+    let mut key = [0u64; 4];
+    for (i, &c) in seg.iter().enumerate() {
+        key[i / 3] |= (c as u64) << (21 * (i % 3));
+    }
+    key
+}
+
+#[inline]
+fn segment_slot(key: &[u64; 4], len: usize, model: u32) -> usize {
+    let mut h = ((len as u64) << 32 | model as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    for &word in key {
+        h = (h.rotate_left(5) ^ word).wrapping_mul(0x517C_C1B7_2722_0A95);
+    }
+    (h >> (64 - CACHE_BITS)) as usize
+}
+
+fn segment_cost(seg: &[char], model: &Model, cache: &mut [SegEntry]) -> u32 {
+    let unit = |c: char| char_cost(model, c);
+    if seg.len() > SEG_MAX {
+        return dp_tile(seg, model, &unit).0;
+    }
+    let key = pack_segment(seg);
+    let slot = segment_slot(&key, seg.len(), model.id);
+    let hit = &cache[slot];
+    if hit.model == model.id && hit.len as usize == seg.len() && hit.key == key {
+        return hit.cost as u32;
+    }
+    let mut best = [INF; SEG_MAX + 1];
+    best[seg.len()] = 0;
+    let mut following = [0u32; SEG_MAX + 1];
+    let cost = dp_core(seg, model, &unit, &mut best, &mut following).0;
+    if let Ok(cost16) = u16::try_from(cost) {
+        cache[slot] = SegEntry {
+            key,
+            model: model.id,
+            cost: cost16,
+            len: seg.len() as u8,
+        };
+    }
+    cost
+}
+
+/// The minimum tile cost of a stream; equals `min_vocab_tile(text, model, char_cost)`.
+fn stream_cost(text: &[char], model: &Model) -> u32 {
+    SEG_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.is_empty() {
+            cache.resize(1 << CACHE_BITS, SegEntry::default());
+        }
+        let mut total = 0u32;
+        let mut start = 0usize;
+        for i in 0..text.len() {
+            if i + 1 == text.len() || !model.trie.pair_spans(text[i], text[i + 1]) {
+                total += segment_cost(&text[start..=i], model, &mut cache);
+                start = i + 1;
+            }
+        }
+        total
+    })
+}
+
+/// The minimum tile count of `text` over the model's trie plus `unit(c)` for a character that is no piece;
+/// the reference that `stream_cost` must equal.
+#[cfg(test)]
 pub fn min_vocab_tile(text: &[char], model: &Model, unit: &dyn Fn(char) -> u32) -> u32 {
     dp_tile(text, model, unit).0
 }
@@ -143,7 +239,7 @@ pub fn count_text<F: FactSource + ?Sized>(model: &Model, source: &F, norm: &str,
     if s.is_empty() {
         return Some(tail);
     }
-    let total = min_vocab_tile(&s, model, &|c| char_cost(model, c));
+    let total = stream_cost(&s, model);
     Some(total + tail)
 }
 
@@ -189,6 +285,60 @@ mod tests {
 
     const GOLDEN: &str = include_str!("../tests/data/ctok_tile_golden.jsonl");
 
+    #[test]
+    fn cut_cost_equals_whole_dp() {
+        // Two models that cut the same streams differently: cached segments must never cross over.
+        let m1 = model_from_pieces(&["ab", "abc", "bc", "12", "123", "\u{fdd0}a", "c\u{fdd1}", "\u{e9}1"]);
+        let m2 = model_from_pieces(&["a", "b", "ca", "bb", "11", "22", "\u{e9}", "\u{fdd1}\u{fdd0}"]);
+        let alphabet: Vec<char> = vec!['a', 'b', 'c', '1', '2', '3', '\n', '\u{e9}', BOW, EOW];
+        let mut state: u64 = 0x1234_5678_9abc_def1;
+        for round in 0..4000 {
+            let len = (round % 40) + 1;
+            let text: Vec<char> = (0..len)
+                .map(|_| {
+                    state = state
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    alphabet[((state >> 33) as usize) % alphabet.len()]
+                })
+                .collect();
+            for m in [&m1, &m2] {
+                let unit = |c: char| char_cost(m, c);
+                assert_eq!(stream_cost(&text, m), min_vocab_tile(&text, m, &unit), "{text:?}");
+            }
+        }
+        // A run longer than SEG_MAX with no cut inside it goes through the whole-text DP.
+        let long: Vec<char> = "ab".repeat(20).chars().collect();
+        let unit = |c: char| char_cost(&m1, c);
+        assert_eq!(stream_cost(&long, &m1), min_vocab_tile(&long, &m1, &unit));
+    }
+    #[test]
+    fn cut_cost_equals_whole_dp_on_golden_streams() {
+        let raw = include_str!("../tests/data/ctok_stream_golden.jsonl");
+        let mut checked = 0usize;
+        for line in raw.lines().filter(|l| !l.is_empty()) {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            let (Some(family), Some(stream)) = (row["family"].as_str(), row["stream"].as_str()) else {
+                continue;
+            };
+            let counter = match family {
+                "v3" => crate::counter(crate::Family::V3),
+                "v4.7" => crate::counter(crate::Family::V4_7),
+                _ => crate::counter(crate::Family::V4_8),
+            }
+            .unwrap();
+            let model = counter.model();
+            let chars: Vec<char> = stream.chars().collect();
+            let unit = |c: char| char_cost(model, c);
+            assert_eq!(
+                stream_cost(&chars, model),
+                min_vocab_tile(&chars, model, &unit),
+                "{family} {stream:?}"
+            );
+            checked += 1;
+        }
+        assert!(checked > 1000, "only {checked} golden streams checked");
+    }
     #[test]
     fn dp_basic_and_digit_tie() {
         let m = model_from_pieces(&["1", "2", "3", "4", "12", "23", "34", "123", "234"]);
@@ -388,6 +538,8 @@ mod tests {
             let cap = c.borrow().capacity();
             assert!(cap >= small.len() && cap <= SCRATCH_CAP);
         });
+        let chars100: Vec<char> = small.chars().collect();
+        dp_tile(&chars100, &m, &|_| 1);
         DP_BUFS.with(|b| {
             let b = b.borrow();
             assert!(b.0.capacity() > 0 && b.0.capacity() <= SCRATCH_CAP);
@@ -397,6 +549,8 @@ mod tests {
         let huge = "ab".repeat(SCRATCH_CAP);
         assert!(count_text(&m, tables, &huge, false).is_some());
         CHARS.with(|c| assert_eq!(c.borrow().capacity(), 0));
+        let chars_huge: Vec<char> = huge.chars().collect();
+        dp_tile(&chars_huge, &m, &|_| 1);
         DP_BUFS.with(|b| {
             let b = b.borrow();
             assert_eq!(b.0.capacity(), 0);

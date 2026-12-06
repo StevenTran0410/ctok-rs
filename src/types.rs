@@ -1,6 +1,7 @@
 //! Shared types and constants of the counting kernel.
 #![allow(dead_code)]
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
 pub const BOW: char = '\u{fdd0}';
@@ -198,6 +199,9 @@ pub struct Trie {
     mask: usize,
     used: usize,
     nodes: u32,
+    // Ordered pairs of neighbouring characters that occur inside some piece; no piece can span any other pair.
+    pairs_ascii: [u128; 128],
+    pairs_other: FxHashSet<u64>,
 }
 
 impl Default for Trie {
@@ -219,11 +223,15 @@ impl Trie {
             mask: 1023,
             used: 0,
             nodes: 1,
+            pairs_ascii: [0; 128],
+            pairs_other: FxHashSet::default(),
         }
     }
 
     pub fn memory_bytes(&self) -> usize {
         self.slots.capacity() * std::mem::size_of::<u64>()
+            + std::mem::size_of_val(&self.pairs_ascii)
+            + self.pairs_other.capacity() * std::mem::size_of::<u64>()
     }
 
     #[inline]
@@ -278,8 +286,32 @@ impl Trie {
     pub fn insert_reversed<I: IntoIterator<Item = char>>(&mut self, rev: I) {
         let mut it = rev.into_iter().peekable();
         let mut node = 0u32;
+        let mut after: Option<char> = None; // the character that follows the current one in the piece
         while let Some(c) = it.next() {
+            if let Some(next) = after {
+                self.add_pair(c, next);
+            }
+            after = Some(c);
             node = self.child_or_insert(node, c, it.peek().is_none());
+        }
+    }
+
+    fn add_pair(&mut self, left: char, right: char) {
+        if left.is_ascii() && right.is_ascii() {
+            self.pairs_ascii[left as usize] |= 1u128 << (right as u32);
+        } else {
+            self.pairs_other.insert(((left as u64) << 21) | right as u64);
+        }
+    }
+
+    /// Whether the right character directly after the left one occurs inside some piece. When it does not,
+    /// no piece spans the two, so the text can be cut between them and the halves tiled independently.
+    #[inline]
+    pub fn pair_spans(&self, left: char, right: char) -> bool {
+        if left.is_ascii() && right.is_ascii() {
+            (self.pairs_ascii[left as usize] >> (right as u32)) & 1 != 0
+        } else {
+            self.pairs_other.contains(&(((left as u64) << 21) | right as u64))
         }
     }
     pub fn insert_piece(&mut self, piece: &str) {
@@ -373,6 +405,8 @@ pub fn byte_token_key(b: &[u8]) -> u64 {
 
 /// One loaded vocabulary family. `unit_pieces`: single-codepoint pieces; `byte_tokens`: byte-floor membership as packed u64 keys.
 pub struct Model {
+    /// Process-unique and never reused, so the per-thread segment cache cannot serve one model's entries to another.
+    pub id: u32,
     pub family: String,
     pub meta: Meta,
     pub trie: Trie,
@@ -393,7 +427,11 @@ impl Model {
     }
 
     pub fn new(family: &str, meta: Meta, trie: Trie, unit_pieces: CharSet, byte_tokens: FxHashSet<u64>) -> Model {
+        static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        assert!(id != 0, "model ids exhausted");
         Model {
+            id,
             family: family.to_string(),
             meta,
             trie,
