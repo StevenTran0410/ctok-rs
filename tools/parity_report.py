@@ -29,8 +29,11 @@ LABEL = {
 }
 
 
+THREADS = 1
+
+
 def mismatches(texts: list[str], version: str) -> int:
-    got = ctok_rs.token_counts(texts, version)
+    got = ctok_rs.token_counts(texts, version, threads=THREADS)
     return sum(1 for t, g in zip(texts, got) if g != ctok.token_count(t, version))
 
 
@@ -38,7 +41,10 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--fuzz-seeds", default="0-3")
     ap.add_argument("--fuzz-n", type=int, default=4000)
+    ap.add_argument("--threads", type=int, default=1, help="token_counts threads (0 = all cores)")
     args = ap.parse_args()
+    global THREADS
+    THREADS = args.threads
 
     corpora = {name: list(fx.load_corpus(name)) for name in fx.CORPORA}
     print("| Dataset | Texts | v3 mismatches | v4.7 mismatches | v4.8 mismatches |")

@@ -33,8 +33,14 @@ pub use error::Error;
 pub use pins::{PIECES_V3_SHA256, PIECES_V4_7_SHA256, UPSTREAM_CTOK_VERSION};
 
 use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use types::{CharFacts, Model};
+
+/// A batch smaller than this many UTF-8 bytes is counted on the calling thread: spawning costs more.
+pub const PARALLEL_MIN_BYTES: usize = 64 * 1024;
+// Work is handed out in chunks of about this many bytes, so tiny texts share one atomic step.
+const CHUNK_BYTES: usize = 16 * 1024;
 
 static PIECES_V3: &[u8] = include_bytes!("../data/pieces_v3.json");
 static PIECES_V4_7: &[u8] = include_bytes!("../data/pieces_v4_7.json");
@@ -171,9 +177,80 @@ impl TokenCounter {
         body as usize + self.message_overhead()
     }
 
-    /// Counts every text of `texts`, in order.
+    /// Counts every text of `texts`, in order, on the calling thread.
     pub fn count_batch<S: AsRef<str>>(&self, texts: &[S]) -> Vec<usize> {
         texts.iter().map(|t| self.count(t.as_ref())).collect()
+    }
+
+    /// Counts every text of `texts`, in order, on up to `threads` threads (0 = all cores, 1 = the
+    /// calling thread). Batches under [`PARALLEL_MIN_BYTES`] bytes stay on the calling thread.
+    /// The counts equal [`TokenCounter::count_batch`] exactly.
+    pub fn count_batch_threads<S: AsRef<str> + Sync>(&self, texts: &[S], threads: usize) -> Vec<usize> {
+        let threads = if threads == 0 {
+            std::thread::available_parallelism().map_or(1, |n| n.get())
+        } else {
+            threads
+        };
+        let total: usize = texts.iter().map(|t| t.as_ref().len()).sum();
+        if threads < 2 || texts.len() < 2 || total < PARALLEL_MIN_BYTES {
+            return self.count_batch(texts);
+        }
+
+        // Chunks of about CHUNK_BYTES bytes; a text bigger than that is a chunk of its own.
+        let mut bounds: Vec<usize> = vec![0];
+        let mut acc = 0usize;
+        for (i, t) in texts.iter().enumerate() {
+            acc += t.as_ref().len();
+            if acc >= CHUNK_BYTES {
+                bounds.push(i + 1);
+                acc = 0;
+            }
+        }
+        if *bounds.last().unwrap() != texts.len() {
+            bounds.push(texts.len());
+        }
+        let chunks = bounds.len() - 1;
+        let workers = threads.min(chunks);
+        if workers < 2 {
+            return self.count_batch(texts);
+        }
+
+        // Biggest chunks first, so a huge text never starts last and leaves the other workers idle.
+        let mut order: Vec<usize> = (0..chunks).collect();
+        let bytes = |c: usize| {
+            texts[bounds[c]..bounds[c + 1]]
+                .iter()
+                .map(|t| t.as_ref().len())
+                .sum::<usize>()
+        };
+        order.sort_by_cached_key(|&c| std::cmp::Reverse(bytes(c)));
+
+        let cursor = AtomicUsize::new(0);
+        let work = || {
+            let mut done: Vec<(usize, Vec<usize>)> = Vec::new();
+            loop {
+                let next = cursor.fetch_add(1, Ordering::Relaxed);
+                if next >= chunks {
+                    break;
+                }
+                let c = order[next];
+                let part = &texts[bounds[c]..bounds[c + 1]];
+                done.push((c, part.iter().map(|t| self.count(t.as_ref())).collect()));
+            }
+            done
+        };
+        let mut by_chunk: Vec<Vec<usize>> = vec![Vec::new(); chunks];
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (1..workers).map(|_| scope.spawn(work)).collect();
+            let mut results = vec![work()];
+            for h in handles {
+                results.push(h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+            }
+            for (c, counts) in results.into_iter().flatten() {
+                by_chunk[c] = counts;
+            }
+        });
+        by_chunk.concat()
     }
 
     /// The model's text normalization: NFC plus the family's quote folding; equals `ctok.normalize`.
@@ -247,6 +324,15 @@ pub fn token_count(text: &str, version: &str) -> Result<usize, Error> {
 /// Counts every text of `texts` for the tokenizer `version`.
 pub fn token_counts<S: AsRef<str>>(texts: &[S], version: &str) -> Result<Vec<usize>, Error> {
     Ok(counter(Family::from_version(version)?)?.count_batch(texts))
+}
+
+/// Counts every text of `texts` for `version` on up to `threads` threads (0 = all cores, 1 = this thread).
+pub fn token_counts_threads<S: AsRef<str> + Sync>(
+    texts: &[S],
+    version: &str,
+    threads: usize,
+) -> Result<Vec<usize>, Error> {
+    Ok(counter(Family::from_version(version)?)?.count_batch_threads(texts, threads))
 }
 
 /// JSON text naming the Python, `unicodedata` and `regex` versions the embedded Unicode tables were frozen from.

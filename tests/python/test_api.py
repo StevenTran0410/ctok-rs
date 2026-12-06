@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
+import time
 
 import ctok_rs
 import pytest
@@ -141,6 +143,51 @@ def test_token_counts_releases_gil() -> None:
     assert not errors
     assert len(results) == len(texts)
     assert counter >= 0
+
+
+def _big_batch() -> list[str]:
+    return [
+        f"Doc {i}: hello, world! 12345 æ—¥æœ¬èªž\n" + "ab cd, " * (i % 300) for i in range(3000)
+    ] + [
+        "x" * 200_000,
+        "",
+    ]
+
+
+@pytest.mark.parametrize("version", ["3.0", "4.7", "4.8"])
+def test_token_counts_threads_equal_serial(version: str) -> None:
+    texts = _big_batch()
+    serial = ctok_rs.token_counts(texts, version)
+    for threads in (0, 1, 2, 3, 8, 64):
+        assert ctok_rs.token_counts(texts, version, threads=threads) == serial
+        assert ctok_rs.token_counts(texts, version, threads) == serial
+    assert ctok_rs.token_counts([], threads=4) == []
+    assert ctok_rs.token_counts(texts[:3], threads=4) == serial_small(texts[:3])
+
+
+def serial_small(texts: list[str]) -> list[int]:
+    return [ctok_rs.token_count(t) for t in texts]
+
+
+@pytest.mark.parametrize(
+    ("bad", "error"),
+    [(-1, ValueError), (1.5, TypeError), ("2", TypeError), (None, TypeError), (True, TypeError)],
+)
+def test_token_counts_rejects_bad_threads(bad: object, error: type[Exception]) -> None:
+    with pytest.raises(error):
+        ctok_rs.token_counts(["a"], "3.0", threads=bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.skipif((os.cpu_count() or 1) < 4, reason="needs at least 4 cores")
+def test_token_counts_threads_use_several_cores() -> None:
+    texts = _big_batch() * 4
+    ctok_rs.token_counts(texts[:50], "4.7")  # load the vocabulary outside the timed region
+    ratios = []
+    for _ in range(3):
+        cpu0, wall0 = time.process_time(), time.perf_counter()
+        ctok_rs.token_counts(texts, "4.7", threads=4)
+        ratios.append((time.process_time() - cpu0) / (time.perf_counter() - wall0))
+    assert max(ratios) > 1.3, ratios
 
 
 def test_package_metadata_and_provenance() -> None:

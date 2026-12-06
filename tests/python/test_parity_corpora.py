@@ -34,6 +34,7 @@ def test_corpus_parity_and_recorded_accuracy(
 
     rs_counts = ctok_rs.token_counts(texts, version)
     py_counts = [upstream_ctok.token_count(text, version) for text in texts]
+    assert ctok_rs.token_counts(texts, version, threads=0) == rs_counts
 
     mismatches = [
         (key, got, want) for key, got, want in zip(keys, rs_counts, py_counts) if got != want

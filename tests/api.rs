@@ -116,6 +116,35 @@ fn send_sync_multithreaded_counting() {
 }
 
 #[test]
+fn threaded_batch_equals_serial() {
+    // One huge text among many tiny ones, newline tails, non-ASCII and empties; well over the serial threshold.
+    let mut texts: Vec<String> = (0..4000)
+        .map(|i| format!("Sample #{i}: hello, world! 12345 日本語\n\n{}", "ab ".repeat(i % 40)))
+        .collect();
+    texts.insert(17, "x".repeat(300_000));
+    texts.push(String::new());
+    texts.push("\n".repeat(50));
+    assert!(texts.iter().map(String::len).sum::<usize>() > ctok_rs::PARALLEL_MIN_BYTES);
+
+    for family in FAMILIES {
+        let c = TokenCounter::new(family).unwrap();
+        let serial = c.count_batch(&texts);
+        for threads in [0, 1, 2, 3, 8, 64] {
+            assert_eq!(
+                c.count_batch_threads(&texts, threads),
+                serial,
+                "{family:?} threads={threads}"
+            );
+        }
+        let small = &texts[..5];
+        assert_eq!(c.count_batch_threads(small, 8), c.count_batch(small));
+        assert!(c.count_batch_threads::<&str>(&[], 8).is_empty());
+    }
+    let via_version = ctok_rs::token_counts_threads(&texts, "4.7", 4).unwrap();
+    assert_eq!(via_version, token_counts(&texts, "4.7").unwrap());
+}
+
+#[test]
 fn error_display_unknown_version() {
     let err = token_count("hello", "2.9").unwrap_err();
     assert_eq!(err, Error::UnknownVersion("2.9".to_string()));

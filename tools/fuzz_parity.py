@@ -43,11 +43,13 @@ def all_codepoints():
         yield " " + c
 
 
-def check(texts: list[str], versions: tuple[str, ...], label: str, limit: int) -> int:
+def check(
+    texts: list[str], versions: tuple[str, ...], label: str, limit: int, threads: int = 1
+) -> int:
     bad = 0
     for version in versions:
         t0 = time.perf_counter()
-        got = ctok_rs.token_counts(texts, version)
+        got = ctok_rs.token_counts(texts, version, threads=threads)
         t_rs = time.perf_counter() - t0
         t0 = time.perf_counter()
         want = [ctok.token_count(t, version) for t in texts]
@@ -76,6 +78,7 @@ def main() -> int:
         "--all-codepoints", action="store_true", help="exhaustive single-codepoint sweep"
     )
     ap.add_argument("--show", type=int, default=10, help="mismatches to print per run")
+    ap.add_argument("--threads", type=int, default=1, help="token_counts threads (0 = all cores)")
     args = ap.parse_args()
 
     if ctok_rs.UPSTREAM_CTOK_VERSION != "1.4.0":
@@ -86,14 +89,14 @@ def main() -> int:
         for text in all_codepoints():
             chunk.append(text)
             if len(chunk) >= 200_000:
-                bad += check(chunk, tuple(args.versions), "all-codepoints", args.show)
+                bad += check(chunk, tuple(args.versions), "all-codepoints", args.show, args.threads)
                 chunk = []
         if chunk:
-            bad += check(chunk, tuple(args.versions), "all-codepoints", args.show)
+            bad += check(chunk, tuple(args.versions), "all-codepoints", args.show, args.threads)
     else:
         for seed in parse_seeds(args.seeds):
             texts = list(ctok_fuzz.gen(seed, args.n))
-            bad += check(texts, tuple(args.versions), f"seed {seed}", args.show)
+            bad += check(texts, tuple(args.versions), f"seed {seed}", args.show, args.threads)
     print("PARITY OK: 0 mismatches" if bad == 0 else f"PARITY FAILED: {bad} mismatches")
     return 1 if bad else 0
 

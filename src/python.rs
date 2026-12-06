@@ -1,8 +1,8 @@
 //! CPython bindings (feature `python`); the public Python package is `ctok_rs`.
 use crate::{counter, Error, Family};
-use pyo3::exceptions::{PyNotImplementedError, PyRuntimeError, PyTypeError};
+use pyo3::exceptions::{PyNotImplementedError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyString};
+use pyo3::types::{PyAnyMethods, PyBool, PyInt, PyString};
 use std::borrow::Cow;
 
 /// A `version` argument: a `str`, with its Python `repr` kept for error messages.
@@ -89,6 +89,22 @@ fn text_arg<'a>(text: &'a Bound<'_, PyAny>) -> PyResult<Cow<'a, str>> {
     }
 }
 
+/// A `threads` argument: an `int` of at least 0 (a `bool` would silently mean 0 or 1, so it is refused).
+struct Threads(usize);
+
+impl<'py> FromPyObject<'py> for Threads {
+    fn extract_bound(ob: &Bound<'py, PyAny>) -> PyResult<Self> {
+        if ob.is_instance_of::<PyBool>() || !ob.is_instance_of::<PyInt>() {
+            let name = ob.get_type().name()?;
+            return Err(PyTypeError::new_err(format!("threads must be an int, not {name}")));
+        }
+        let n: i128 = ob.extract()?;
+        usize::try_from(n)
+            .map(Threads)
+            .map_err(|_| PyValueError::new_err("threads must be >= 0 (0 = all cores)"))
+    }
+}
+
 /// Reconstructed token count of `text` as a single user message.
 #[pyfunction]
 #[pyo3(signature = (text, version = Version::default_arg()), text_signature = "(text, version='3.0')")]
@@ -99,17 +115,21 @@ fn token_count(py: Python<'_>, text: &Bound<'_, PyAny>, version: Version) -> PyR
         .map_err(|e| version.error(e))
 }
 
-/// Token counts of every text of an iterable of `str`, in order.
+/// Token counts of every text of an iterable of `str`, in order, on up to `threads` threads.
 #[pyfunction]
-#[pyo3(signature = (texts, version = Version::default_arg()), text_signature = "(texts, version='3.0')")]
-fn token_counts(py: Python<'_>, texts: &Bound<'_, PyAny>, version: Version) -> PyResult<Vec<usize>> {
+#[pyo3(
+    signature = (texts, version = Version::default_arg(), threads = Threads(1)),
+    text_signature = "(texts, version='3.0', threads=1)"
+)]
+fn token_counts(py: Python<'_>, texts: &Bound<'_, PyAny>, version: Version, threads: Threads) -> PyResult<Vec<usize>> {
+    let threads = threads.0;
     let family = version.family()?;
     let items: Vec<Bound<'_, PyAny>> = texts.try_iter()?.collect::<PyResult<_>>()?;
     let mut owned: Vec<String> = Vec::with_capacity(items.len());
     for item in &items {
         owned.push(text_arg(item)?.into_owned());
     }
-    py.allow_threads(|| counter(family).map(|c| c.count_batch(&owned)))
+    py.allow_threads(|| counter(family).map(|c| c.count_batch_threads(&owned, threads)))
         .map_err(|e| version.error(e))
 }
 

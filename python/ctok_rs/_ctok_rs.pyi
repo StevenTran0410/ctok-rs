@@ -17,14 +17,19 @@ def token_count(text: str, version: str = "3.0") -> int:
     """
     ...
 
-def token_counts(texts: Iterable[str], version: str = "3.0") -> list[int]:
+def token_counts(texts: Iterable[str], version: str = "3.0", threads: int = 1) -> list[int]:
     """Return token counts for every ``str`` in ``texts``, in order.
 
-    Releases the GIL while counting. Lone surrogates in any item are folded
-    to U+FFFD.
+    Releases the GIL while counting. ``threads`` is the most worker threads to
+    use: ``1`` counts on the calling thread, ``0`` uses every core, and small
+    batches (under 64 KiB of UTF-8) always stay on the calling thread. The
+    counts do not depend on ``threads``. Lone surrogates in any item are
+    folded to U+FFFD.
 
     Raises:
         TypeError: If ``version`` is not a ``str`` or any item in ``texts`` is not a ``str``.
+        TypeError: If ``threads`` is not an ``int`` (a ``bool`` is refused).
+        ValueError: If ``threads`` is negative.
         NotImplementedError: If ``version`` does not map to a supported family.
     """
     ...
