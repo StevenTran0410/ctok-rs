@@ -24,7 +24,7 @@ maturin develop --release
 ```python
 import ctok_rs
 
-ctok_rs.token_count("hello, world")         # 10 (default "3.0")
+ctok_rs.token_count("hello, world")  # 10 (default "3.0")
 ctok_rs.token_count("hello, world", "4.7")  # 15
 ctok_rs.token_count("hello, world", "4.8")  # 10
 ```

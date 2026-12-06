@@ -32,7 +32,6 @@ matplotlib.use("svg")
 
 from matplotlib.axes import Axes  # noqa: E402
 from matplotlib.figure import Figure  # noqa: E402
-from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch, PathPatch, Rectangle  # noqa: E402
 from matplotlib.path import Path as MplPath  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
@@ -159,19 +158,19 @@ def build_rc_params(theme: Theme) -> dict[str, Any]:
     }
 
 
-def new_card_figure(height_in: float, theme: Theme) -> Figure:
+def new_card_figure(height_in: float, theme: Theme, width_in: float = FIG_WIDTH_IN) -> Figure:
     """Create a transparent figure containing a rounded-corner card patch."""
-    fig = plt.figure(figsize=(FIG_WIDTH_IN, height_in))
+    fig = plt.figure(figsize=(width_in, height_in))
     fig.patch.set_alpha(0.0)
-    inset_x = 0.015 / FIG_WIDTH_IN
+    inset_x = 0.015 / width_in
     inset_y = 0.015 / height_in
     r_in = CARD_RADIUS_PT / PT_PER_IN
     card = FancyBboxPatch(
         (inset_x, inset_y),
         1.0 - 2.0 * inset_x,
         1.0 - 2.0 * inset_y,
-        boxstyle=f"round,pad=0,rounding_size={r_in / FIG_WIDTH_IN}",
-        mutation_aspect=FIG_WIDTH_IN / height_in,
+        boxstyle=f"round,pad=0,rounding_size={r_in / width_in}",
+        mutation_aspect=width_in / height_in,
         transform=fig.transFigure,
         facecolor=theme.surface,
         edgecolor=theme.border,
@@ -188,9 +187,10 @@ def add_header(
     theme: Theme,
     title: str,
     subtitle: str | None = None,
+    width_in: float = FIG_WIDTH_IN,
 ) -> None:
     """Place left-aligned title and optional subtitle at the card's top padding."""
-    left_x = 0.28 / FIG_WIDTH_IN
+    left_x = 0.28 / width_in
     title_y = 1.0 - 0.18 / height_in
     fig.text(
         left_x,
@@ -460,9 +460,9 @@ def plot_speedup(
     out_path: Path,
     baseline: dict[str, Any] | None = None,
 ) -> None:
-    """Render a dumbbell plot of speedup over ctok: previous ctok-rs (hollow) to new (filled)."""
+    """Render a dumbbell panel per version: previous ctok-rs hollow to new solid."""
     new_label, prev_label = version_labels(bench, baseline)
-    versions = [("3.0", "v3.0", "o", 8.0), ("4.7", "v4.7", "D", 7.0), ("4.8", "v4.8", "s", 7.5)]
+    versions = [("3.0", "v3.0", "o", 6.3), ("4.7", "v4.7", "D", 5.6), ("4.8", "v4.8", "s", 6.0)]
 
     def speedups(source: dict[str, Any], ver: str) -> dict[str, float]:
         ctok_rate = {r["dataset"]: r["ctok_chars_per_sec"] for r in bench["results"][ver]}
@@ -471,72 +471,66 @@ def plot_speedup(
 
     new = {ver: speedups(bench, ver) for ver, *_ in versions}
     prev = {ver: speedups(baseline, ver) for ver, *_ in versions} if baseline else {}
-    new_vals = [new[ver][key] for ver, *_ in versions for key, _ in CORPUS_ORDER]
-    all_vals = new_vals + [prev[ver][key] for ver in prev for key, _ in CORPUS_ORDER]
+    keys = [key for key, _ in CORPUS_ORDER]
+    names = [label.replace(" ", "\n", 1) for _, label in CORPUS_ORDER]
+    new_vals = [new[ver][key] for ver, *_ in versions for key in keys]
+    all_vals = new_vals + [prev[ver][key] for ver in prev for key in keys]
     title = f"{min(new_vals):.0f}× to {max(new_vals):.0f}× faster than ctok"
+    note = (
+        f" (hollow = {prev_label}, solid = {new_label.replace('ctok-rs ', '')})" if baseline else ""
+    )
     subtitle = (
-        f"Per-corpus speedup of ctok-rs over ctok 1.4.0, by token-count version"
-        f"{f' ({new_label} filled, {prev_label} hollow)' if prev_label else ''}.\n"
+        f"Per-corpus speedup of ctok-rs over ctok 1.4.0, by token-count version{note}.\n"
         "Single thread, higher is better."
     )
 
-    n_ver = len(versions)
-    pitch = n_ver + 1  # one empty row between corpora
-    n_rows = len(CORPUS_ORDER) * pitch - 1
-    height_in = 1.20 + 0.168 * n_rows
-    left, width = 1.95, 6.13
+    # One x range for all panels so they compare directly.
+    lo = max(0, int(math.floor((min(all_vals) - 3) / 5.0)) * 5)
+    hi = int(math.ceil((max(all_vals) + 5) / 5.0)) * 5
+    width_in = 9.6
+    left, right, gap = 1.0, 0.25, 0.22
+    panel_w = (width_in - left - right - 2 * gap) / len(versions)
+    unit_in = 0.40
+    axes_h = len(keys) * unit_in + 0.1
+    height_in = 1.72 + axes_h
+    ticks = [t for t in range(lo, hi + 1) if t % 20 == 0 and lo < t < hi]
+    grid = [t for t in range(lo, hi + 1) if t % 10 == 0 and lo < t < hi]
     with plt.rc_context(build_rc_params(theme)):
-        fig = new_card_figure(height_in, theme)
-        add_header(fig, height_in, theme, title, subtitle)
-
-        ax = fig.add_axes(
-            [
-                left / FIG_WIDTH_IN,
-                0.50 / height_in,
-                width / FIG_WIDTH_IN,
-                (height_in - 1.65) / height_in,
-            ]
-        )
-        style_axes_clean(ax, theme)
-        # Dot plot: a non-zero baseline is fine and keeps the dumbbells readable.
-        lo = max(0, int(math.floor((min(all_vals) - 6) / 10.0)) * 10)
-        hi = int(math.ceil((max(all_vals) + 14) / 10.0)) * 10
-        step = 10 if hi - lo <= 80 else 20
-        ax.set_xlim(lo, hi)
-        ax.set_ylim(n_rows - 0.4, -0.6)
-        ticks = list(range(lo + step, hi, step))
-        ax.set_xticks(ticks)
-        ax.set_xticklabels([f"{t}×" for t in ticks])
-        ax.xaxis.grid(True, zorder=0)
-        ax.set_axisbelow(True)
-
-        ytick_pos: list[float] = []
-        ytick_lab: list[str] = []
-        for g, (key, corpus) in enumerate(CORPUS_ORDER):
-            ax.text(
-                -0.095,
-                g * pitch + (n_ver - 1) / 2.0,
-                corpus,
-                transform=ax.get_yaxis_transform(),
-                fontsize=10.0,
-                color=theme.ink,
-                ha="right",
-                va="center",
+        fig = new_card_figure(height_in, theme, width_in)
+        add_header(fig, height_in, theme, title, subtitle, width_in)
+        for p, ((ver, vlabel, marker, msize), color) in enumerate(zip(versions, theme.ramp)):
+            x0 = left + p * (panel_w + gap)
+            ax = fig.add_axes(
+                [x0 / width_in, 0.50 / height_in, panel_w / width_in, axes_h / height_in]
             )
-            for k, (ver, vlabel, marker, msize) in enumerate(versions):
-                y = g * pitch + k
-                ytick_pos.append(y)
-                ytick_lab.append(vlabel)
-                color = theme.ramp[k]
-                a, b = new[ver][key], prev[ver][key] if prev else new[ver][key]
-                ax.plot([a, b], [y, y], color=theme.axis, linewidth=1.3, zorder=2)
+            style_axes_clean(ax, theme)
+            ax.set_xlim(lo, hi)
+            ax.set_ylim(len(keys) - 0.4, -0.6)
+            ax.set_xticks(ticks)
+            ax.set_xticklabels([f"{t}×" for t in ticks])
+            ax.tick_params(axis="x", labelsize=8.5)
+            ax.set_xticks(grid, minor=True)
+            ax.tick_params(axis="x", which="minor", length=0)
+            ax.xaxis.grid(True, which="both", zorder=0)
+            ax.set_axisbelow(True)
+            ax.set_yticks(range(len(keys)))
+            ax.set_yticklabels(names if p == 0 else [])
+            ax.set_title(
+                vlabel, fontsize=10.5, color=theme.ink, loc="left", pad=8, fontweight="semibold"
+            )
+            hollow_size = msize - (2.2 if marker == "D" else 1.5)
+            solid_size = msize - (0.4 if marker == "D" else 0.2)
+            for row, key in enumerate(keys):
+                a = new[ver][key]
                 if prev:
+                    b = prev[ver][key]
+                    ax.plot([a, b], [row, row], color=theme.axis, linewidth=1.3, zorder=2)
                     ax.plot(
                         [b],
-                        [y],
+                        [row],
                         linestyle="none",
                         marker=marker,
-                        markersize=msize,
+                        markersize=hollow_size,
                         markerfacecolor=theme.surface,
                         markeredgecolor=color,
                         markeredgewidth=1.5,
@@ -544,54 +538,24 @@ def plot_speedup(
                     )
                 ax.plot(
                     [a],
-                    [y],
+                    [row],
                     linestyle="none",
                     marker=marker,
-                    markersize=msize,
+                    markersize=solid_size,
                     markerfacecolor=color,
                     markeredgecolor=theme.surface,
                     markeredgewidth=1.2,
                     zorder=4,
                 )
                 ax.text(
-                    max(a, b) + (hi - lo) * 0.018,
-                    y,
+                    a,
+                    row - 0.2,
                     f"{a:.0f}×",
                     fontsize=8.5,
                     color=theme.ink,
-                    va="center",
-                    ha="left",
+                    va="bottom",
+                    ha="center",
                 )
-        ax.set_yticks(ytick_pos)
-        ax.set_yticklabels(ytick_lab)
-        ax.tick_params(axis="y", labelsize=8.5, labelcolor=theme.ink2)
-
-        entries = [
-            (
-                Line2D(
-                    [0],
-                    [0],
-                    linestyle="none",
-                    marker=marker,
-                    markersize=msize,
-                    markerfacecolor=theme.ramp[k],
-                    markeredgecolor=theme.surface,
-                    markeredgewidth=1.2,
-                ),
-                vlabel,
-            )
-            for k, (_, vlabel, marker, msize) in enumerate(versions)
-        ]
-        add_legend(
-            ax,
-            entries,
-            theme,
-            loc="lower right",
-            bbox_to_anchor=(1.0, 1.02),
-            ncol=3,
-            handletextpad=0.4,
-            columnspacing=1.2,
-        )
         save_svg(fig, out_path)
 
 

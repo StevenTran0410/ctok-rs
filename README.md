@@ -145,7 +145,7 @@ Measured on AMD Ryzen 7 5700X 8-Core Processor (16 logical CPUs), 47.9 GiB RAM, 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/speedup-dark.svg?v=0.1.3">
-  <img src="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/speedup-light.svg?v=0.1.3" alt="Dumbbell plot of ctok-rs speedup over ctok per corpus and version, ctok-rs 0.1.2 hollow to 0.1.3 filled: 47x to 139x overall for 0.1.3 (56x to 139x on version 3.0, 47x to 121x on 4.7, 49x to 131x on 4.8)." width="100%">
+  <img src="https://raw.githubusercontent.com/StevenTran0410/ctok-rs/main/docs/img/speedup-light.svg?v=0.1.3" alt="Three panels (v3.0, v4.7, v4.8) with one dumbbell per corpus from ctok-rs 0.1.2 (hollow) to 0.1.3 (solid), speedup over ctok: 47x to 139x overall for 0.1.3 (56x to 139x on version 3.0, 47x to 121x on 4.7, 49x to 131x on 4.8)." width="100%">
 </picture>
 
 `ctok-rs` 0.1.3 is 47x to 139x faster than `ctok` on every corpus and version (exact speedups are in the table under the throughput chart), and 1.35x faster than 0.1.2 in the same measurement (geometric mean over those 15 cells).
