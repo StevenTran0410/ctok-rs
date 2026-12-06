@@ -33,8 +33,10 @@ impl Version {
     }
 }
 
-impl<'py> FromPyObject<'py> for Version {
-    fn extract_bound(ob: &Bound<'py, PyAny>) -> PyResult<Self> {
+impl<'a, 'py> FromPyObject<'a, 'py> for Version {
+    type Error = PyErr;
+
+    fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
         let repr = ob.repr()?.to_string();
         if !ob.is_instance_of::<PyString>() {
             return Err(PyTypeError::new_err(format!(
@@ -75,7 +77,7 @@ fn decode_surrogatepass(bytes: &[u8]) -> String {
 }
 
 fn text_arg<'a>(text: &'a Bound<'_, PyAny>) -> PyResult<Cow<'a, str>> {
-    let Ok(s) = text.downcast::<PyString>() else {
+    let Ok(s) = text.cast::<PyString>() else {
         let name = text.get_type().name()?;
         return Err(PyTypeError::new_err(format!("text must be str, not {name}")));
     };
@@ -92,8 +94,10 @@ fn text_arg<'a>(text: &'a Bound<'_, PyAny>) -> PyResult<Cow<'a, str>> {
 /// A `threads` argument: an `int` of at least 0 (a `bool` would silently mean 0 or 1, so it is refused).
 struct Threads(usize);
 
-impl<'py> FromPyObject<'py> for Threads {
-    fn extract_bound(ob: &Bound<'py, PyAny>) -> PyResult<Self> {
+impl<'a, 'py> FromPyObject<'a, 'py> for Threads {
+    type Error = PyErr;
+
+    fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
         if ob.is_instance_of::<PyBool>() || !ob.is_instance_of::<PyInt>() {
             let name = ob.get_type().name()?;
             return Err(PyTypeError::new_err(format!("threads must be an int, not {name}")));
@@ -111,7 +115,7 @@ impl<'py> FromPyObject<'py> for Threads {
 fn token_count(py: Python<'_>, text: &Bound<'_, PyAny>, version: Version) -> PyResult<usize> {
     let family = version.family()?;
     let text = text_arg(text)?;
-    py.allow_threads(|| counter(family).map(|c| c.count(&text)))
+    py.detach(|| counter(family).map(|c| c.count(&text)))
         .map_err(|e| version.error(e))
 }
 
@@ -129,7 +133,7 @@ fn token_counts(py: Python<'_>, texts: &Bound<'_, PyAny>, version: Version, thre
     for item in &items {
         owned.push(text_arg(item)?.into_owned());
     }
-    py.allow_threads(|| counter(family).map(|c| c.count_batch_threads(&owned, threads)))
+    py.detach(|| counter(family).map(|c| c.count_batch_threads(&owned, threads)))
         .map_err(|e| version.error(e))
 }
 
@@ -139,7 +143,7 @@ fn token_counts(py: Python<'_>, texts: &Bound<'_, PyAny>, version: Version, thre
 fn normalize(py: Python<'_>, text: &Bound<'_, PyAny>, version: Version) -> PyResult<String> {
     let family = version.family()?;
     let text = text_arg(text)?;
-    py.allow_threads(|| counter(family).map(|c| c.normalize(&text)))
+    py.detach(|| counter(family).map(|c| c.normalize(&text)))
         .map_err(|e| version.error(e))
 }
 
@@ -149,11 +153,11 @@ fn normalize(py: Python<'_>, text: &Bound<'_, PyAny>, version: Version) -> PyRes
 fn marked_stream(py: Python<'_>, text: &Bound<'_, PyAny>, version: Version) -> PyResult<String> {
     let family = version.family()?;
     let text = text_arg(text)?;
-    py.allow_threads(|| counter(family).map(|c| c.marked_stream(&text)))
+    py.detach(|| counter(family).map(|c| c.marked_stream(&text)))
         .map_err(|e| version.error(e))
 }
 
-#[pymodule]
+#[pymodule(gil_used = false)]
 fn _ctok_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(token_count, m)?)?;
     m.add_function(wrap_pyfunction!(token_counts, m)?)?;

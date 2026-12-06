@@ -106,6 +106,40 @@ jobs:
       - name: Run Python test suite
         run: pytest -ra
 
+  freethreaded:
+    name: python 3.14t ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.14t
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14t"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Build from source and run the test suite
+        # Built into the environment, not imported from the source tree; the
+        # cp314t wheel is a separate, non-abi3 build of the same code.
+        run: |
+          uv run --no-project --python 3.14t --with . --with pytest pytest -ra
+
   parity:
     runs-on: ubuntu-latest
     timeout-minutes: 45

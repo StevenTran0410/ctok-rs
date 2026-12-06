@@ -107,6 +107,27 @@ jobs:
             target: aarch64
             manylinux: ""
             smoke_test: true
+          # Free-threaded 3.14t: a separate, non-abi3 wheel (cp314t)
+          - id: linux-x86_64-ft
+            os: ubuntu-latest
+            target: x86_64
+            manylinux: "2_28"
+            freethreaded: true
+          - id: linux-aarch64-ft
+            os: ubuntu-latest
+            target: aarch64
+            manylinux: "2_28"
+            freethreaded: true
+          - id: windows-x64-ft
+            os: windows-latest
+            target: x64
+            manylinux: ""
+            freethreaded: true
+          - id: macos-universal2-ft
+            os: macos-latest
+            target: universal2-apple-darwin
+            manylinux: ""
+            freethreaded: true
     needs: gate
     runs-on: ${{ matrix.os }}
     steps:
@@ -118,11 +139,17 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Setup Python 3.14t
+        if: matrix.freethreaded
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14t"
+
       - name: Build wheel
         uses: PyO3/maturin-action@v1
         with:
           command: build
-          args: --release --out dist
+          args: --release --out dist ${{ matrix.freethreaded && '--interpreter 3.14t' || '' }}
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
           sccache: true
@@ -173,6 +200,10 @@ jobs:
           - { id: windows-x64, os: windows-latest, pythons: "3.10 3.14" }
           - { id: macos-x86_64, os: macos-15-intel, pythons: "3.10 3.14" }
           - { id: macos-aarch64, os: macos-latest, pythons: "3.10 3.14" }
+          - { id: linux-x86_64-ft, os: ubuntu-latest, pythons: "3.14t" }
+          - { id: linux-aarch64-ft, os: ubuntu-24.04-arm, pythons: "3.14t" }
+          - { id: windows-x64-ft, os: windows-latest, pythons: "3.14t" }
+          - { id: macos-universal2-ft, os: macos-latest, pythons: "3.14t" }
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -193,10 +224,10 @@ jobs:
           set -eo pipefail
           whl="$(ls "$PWD"/dist/*.whl)"
           for v in ${{ matrix.pythons }}; do
-            # upstream ctok parity runs only where ctok 1.4.0 is published (3.12+)
+            # parity with upstream ctok only on 3.12 and 3.13: ctok reads the running Python's Unicode data, which differs from the 3.12 tables frozen into ctok-rs on newer Pythons
             parity=()
             case "$v" in
-              3.1[2-9]) parity=(--with "ctok==1.4.0" --with "regex==2026.5.9") ;;
+              3.1[23]) parity=(--with "ctok==1.4.0" --with "regex==2026.5.9") ;;
             esac
             echo "::group::$(basename "$whl") on python $v"
             uv run --no-project --python "$v" --with "$whl" --with pytest "${parity[@]}" pytest -ra
