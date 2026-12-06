@@ -13,12 +13,60 @@ on:
   push:
     tags:
       - "v*"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and test everything, but publish nothing"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 jobs:
+  gate:
+    name: tag, version and tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify tag and manifest versions agree
+        run: |
+          CRATE_VERSION="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/^version = "(.*)"/\1/')"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$CRATE_VERSION" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $CRATE_VERSION" >&2
+            exit 1
+          fi
+          # pyproject.toml takes its version from Cargo.toml (dynamic); only compare if it pins one
+          PY_VERSION="$(grep -m1 '^version = ' pyproject.toml | sed -E 's/^version = "(.*)"/\1/' || true)"
+          if [ -n "$PY_VERSION" ] && [ "$PY_VERSION" != "$CRATE_VERSION" ]; then
+            echo "::error::pyproject.toml version $PY_VERSION does not match Cargo.toml version $CRATE_VERSION" >&2
+            exit 1
+          fi
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Rust tests
+        run: cargo test --release
+
+      - name: Python tests
+        run: |
+          uv sync --no-editable --group test --python 3.12
+          uv run --no-sync pytest -ra
+
   wheels:
     strategy:
       fail-fast: false
@@ -59,6 +107,7 @@ jobs:
             target: aarch64
             manylinux: ""
             smoke_test: true
+    needs: gate
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -91,6 +140,7 @@ jobs:
           path: dist/*.whl
 
   sdist:
+    needs: gate
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -108,11 +158,84 @@ jobs:
           name: sdist
           path: dist/*.tar.gz
 
-  publish-pypi:
+  test-wheels:
+    # Tests the shipped artifacts, not the source tree: each wheel is installed
+    # into a fresh environment on the OS/arch it was built for.
+    name: test wheel ${{ matrix.id }}
     needs:
       - wheels
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: linux-x86_64, os: ubuntu-latest, pythons: "3.10 3.14" }
+          - { id: linux-aarch64, os: ubuntu-24.04-arm, pythons: "3.10 3.14" }
+          - { id: windows-x64, os: windows-latest, pythons: "3.10 3.14" }
+          - { id: macos-x86_64, os: macos-15-intel, pythons: "3.10 3.14" }
+          - { id: macos-aarch64, os: macos-latest, pythons: "3.10 3.14" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Download wheel
+        uses: actions/download-artifact@v4
+        with:
+          name: wheels-${{ matrix.id }}
+          path: dist
+
+      - name: Run the test suite against the wheel
+        shell: bash
+        run: |
+          set -eo pipefail
+          whl="$(ls "$PWD"/dist/*.whl)"
+          for v in ${{ matrix.pythons }}; do
+            # upstream ctok parity runs only where ctok 1.4.0 is published (3.12+)
+            parity=()
+            case "$v" in
+              3.1[2-9]) parity=(--with "ctok==1.4.0" --with "regex==2026.5.9") ;;
+            esac
+            echo "::group::$(basename "$whl") on python $v"
+            uv run --no-project --python "$v" --with "$whl" --with pytest "${parity[@]}" pytest -ra
+            echo "::endgroup::"
+          done
+
+  test-sdist:
+    needs:
       - sdist
-    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Download sdist
+        uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+
+      - name: Build from the sdist and run the test suite
+        run: |
+          uv run --no-project --python 3.12 --with "$PWD"/dist/*.tar.gz \
+            --with pytest --with "ctok==1.4.0" --with "regex==2026.5.9" pytest -ra
+
+  publish-pypi:
+    needs:
+      - gate
+      - wheels
+      - sdist
+      - test-wheels
+      - test-sdist
+    if: startsWith(github.ref, 'refs/tags/v') && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -121,18 +244,6 @@ jobs:
       id-token: write
       contents: read
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Verify tag matches Cargo.toml version
-        run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          CRATE_VERSION="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/^version = "(.*)"/\1/')"
-          if [ "$TAG_VERSION" != "$CRATE_VERSION" ]; then
-            echo "Tag version ($TAG_VERSION) does not match Cargo.toml version ($CRATE_VERSION)" >&2
-            exit 1
-          fi
-
       - name: Download wheels
         uses: actions/download-artifact@v4
         with:

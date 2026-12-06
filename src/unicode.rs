@@ -334,7 +334,7 @@ mod plain_tests {
         let t = tables();
         let mut samples = vec![
             String::new(),
-            "a".repeat(1),
+            "a".to_string(),
             "a".repeat(7),
             "a".repeat(8),
             "a".repeat(9),

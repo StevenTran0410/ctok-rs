@@ -1,0 +1,86 @@
+name: Benchmark
+
+# Manual only. A shared runner is noisy, so these numbers are for trends and
+# same-run comparisons, not for gating a merge or a release.
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: benchmark (single thread)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Record the machine
+        run: |
+          {
+            echo "## ctok-rs benchmark"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| commit | \`${GITHUB_SHA:0:9}\` |"
+            echo "| CPU | $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs) |"
+            echo "| cores | $(nproc) |"
+            echo "| OS | $(. /etc/os-release && echo "$PRETTY_NAME"), kernel $(uname -r) |"
+            echo "| threads | 1 (pinned with taskset to CPU 0) |"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Cache upstream test fixtures
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ctok-rs
+          key: ctok-fixtures-${{ hashFiles('tools/ctok_fixtures.py') }}
+
+      - name: Install the bench group
+        run: uv sync --no-editable --group bench --python 3.12
+
+      - name: Run benchmarks on one core, three times
+        # Pinned to one CPU so the single-thread numbers are not spread over cores; the median of
+        # three runs (each best-of-5) is what is reported. --threads with no values skips the
+        # multi-thread table, which needs several cores.
+        run: |
+          for i in 1 2 3; do
+            taskset -c 0 uv run --no-sync python benchmarks/bench.py --threads --no-markdown \
+              --json "bench-run$i.json"
+          done
+          uv run --no-sync python benchmarks/combine_runs.py bench-run1.json bench-run2.json \
+            bench-run3.json --out bench-results.json
+          uv run --no-sync python - <<'PY' | tee bench-output.md
+          import json, sys
+          sys.path.insert(0, "benchmarks")
+          import bench
+          print(bench.format_markdown(json.load(open("bench-results.json"))))
+          PY
+      - name: Summarize
+        if: always()
+        run: |
+          if [ -s bench-output.md ]; then cat bench-output.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-results
+          path: |
+            bench-run*.json
+            bench-results.json
+            bench-output.md
