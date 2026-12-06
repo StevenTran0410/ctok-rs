@@ -1,0 +1,36 @@
+# ctok-rs
+
+> Unofficial offline Claude tokenizer / token counter in Rust with Python bindings (`ctok-rs`), not affiliated with Anthropic or the upstream `ctok` author. Counts tokens locally with no Anthropic API key or network calls and returns the exact same counts as `ctok` 1.4.0 on every input string.
+
+Install in Python (>= 3.10) with `pip install ctok-rs` (zero runtime dependencies; no `regex` or `unicodedata` dependency), or add `ctok-rs` as a Rust git dependency from GitHub. Supported families are `v3` (`"3.0" <= version < "4.7"`, default: Claude 3 through Opus 4.6), `v4.7` (`"4.7" <= version < "4.8"`: Opus 4.7), and `v4.8` (`version >= "4.8"`: Opus 4.8, Sonnet 5, and Fable 5). All vocabularies and Unicode tables are embedded at compile time with zero network access in `src/` or `python/`, and single-threaded counting runs tens of times faster than `ctok` in pure Python (see README Performance). Only counting is ported (`token_count`, `token_counts`, `normalize`, `marked_stream`); `tokenize()`, `pieces()`, `witness()`, and the CLI are not ported.
+
+```python
+import ctok_rs
+
+ctok_rs.token_count("hello, world")               # 10 (default "3.0", v3)
+ctok_rs.token_count("hello, world", "4.7")        # 15 (v4.7)
+ctok_rs.token_counts(["", "hello, world"], "4.8") # [6, 10] (v4.8, releases GIL)
+```
+
+## Docs
+
+- [README](https://github.com/StevenTran0410/ctok-rs/blob/main/README.md): Installation, Python and Rust API, Performance, Accuracy, supported versions, and limitations
+- [Count Claude tokens offline](https://github.com/StevenTran0410/ctok-rs/blob/main/docs/count-claude-tokens-offline.md): Guide to counting Claude tokens locally without an Anthropic API key
+- [Accuracy](https://github.com/StevenTran0410/ctok-rs/blob/main/docs/accuracy.md): Parity with `ctok` 1.4.0 and accuracy against recorded `count_tokens` values
+- [ctok vs ctok-rs](https://github.com/StevenTran0410/ctok-rs/blob/main/docs/ctok-vs-ctok-rs.md): Comparison between pure Python `ctok` and `ctok-rs`
+- [FAQ](https://github.com/StevenTran0410/ctok-rs/blob/main/docs/faq.md): Frequently asked questions on offline Claude token counting and compatibility
+
+## Upstream
+
+- [sanderland/ctok](https://github.com/sanderland/ctok): Upstream pure-Python Claude token counter (`ctok` 1.4.0) that `ctok-rs` ports
+- [On the biology of Claude's tokenizer](https://tokencontributions.substack.com/p/on-the-biology-of-claudes-tokenizer): Research post explaining the tokenizer reconstruction behind `ctok`
+
+## Package
+
+- [PyPI (ctok-rs)](https://pypi.org/project/ctok-rs/): Prebuilt Python `abi3` wheels for Linux, Windows, and macOS
+- [GitHub repository](https://github.com/StevenTran0410/ctok-rs): Source code, Rust crate (git dependency), benchmarks, and parity tests
+
+## Optional
+
+- [CHANGELOG.md](https://github.com/StevenTran0410/ctok-rs/blob/main/CHANGELOG.md): Release notes and version history
+- [LICENSE](https://github.com/StevenTran0410/ctok-rs/blob/main/LICENSE): MIT License text
